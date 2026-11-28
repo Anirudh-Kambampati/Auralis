@@ -7,6 +7,8 @@ auralis.db-*
 .env
 .neon
 .env.local
+# Local database backups and the failover state file (operational data, never committed).
+backups/
 # Android (Play Store) build: the signing key must never be committed, and Bubblewrap regenerates the rest.
 android/*
 !android/twa-manifest.json

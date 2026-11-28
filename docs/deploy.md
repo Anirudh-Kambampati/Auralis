@@ -82,6 +82,30 @@ Render's free plan cannot open an SMTP connection, so the server sends mail thro
 
 If nothing arrives, the log says why: `[mail] not configured` means a value is missing, and `[mail] brevo refused 401/403` means the key or the verified sender is wrong.
 
+## Database backups and failover (optional)
+
+Neon is the only active database. `docs/database-recovery.md` is the full runbook; the short version:
+
+1. Create an S3-compatible bucket for backups (Neon Object Storage, R2 or S3) **before** enabling this:
+   a free Render service has no durable disk.
+2. In Supabase, copy *Project Settings → Database → Connection string → URI*. That is
+   `SUPABASE_DATABASE_URL`; the project URL is not a connection string.
+3. In Render's **Environment**, add `DATABASE_FAILOVER_ENABLED=1`, `SUPABASE_DATABASE_URL`,
+   `BACKUP_S3_BUCKET`, `BACKUP_ENCRYPTION_KEY` and `ADMIN_TOKEN` (the four `AWS_*` values already exist
+   for room snapshots). Leave `DATABASE_AUTO_FAILOVER` unset for automatic failover.
+4. Redeploy, then take the first backup and check it:
+
+   ```bash
+   curl -X POST "$SERVER/api/db/backup" -H "authorization: Bearer $ADMIN_TOKEN" \
+     -H "content-type: application/json" -d '{"reason":"first"}'
+   curl "$SERVER/api/db/backups" -H "authorization: Bearer $ADMIN_TOKEN"
+   ```
+
+5. `/api/health` now also answers `db: { state, provider, blocked }`. A failover moves the app only after
+   a backup has restored and validated; coming back to Neon needs `POST /api/db/recover` with
+   `{"approve":true}`. Nothing is replicated while this is off, and nothing is replicated while it is on
+   either — see the RPO section of the runbook before relying on it.
+
 ## Good to know
 
 - **Free Render servers sleep** after about 15 minutes with no visitors. The website still loads instantly from Vercel, but the first sign-in or connection can take up to a minute while the server wakes. A paid Render plan keeps it awake.

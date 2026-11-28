@@ -11,7 +11,10 @@ const sha = (s) => crypto.createHash('sha256').update(s).digest('hex');
 
 // `lazy` loads one stub per player (id, name, house, home) instead of parsing every row at boot; the
 // full row is read on demand by `player(id)`. See docs/superpowers/specs/2026-11-19-lazy-player-loading.md.
-export async function openPgStore(url, legacyJsonFile, { lazy = false } = {}) {
+// `db` lets the failover manager hand in the one in-memory world it keeps across a provider switch:
+// every handler already holds a reference to it, so switching fills the same object rather than
+// replacing it (see server/db/manager.js).
+export async function openPgStore(url, legacyJsonFile, { lazy = false, db: sharedDb = null } = {}) {
   // Neon URLs say sslmode=require; spell out verify-full (what pg does today) so certificates stay checked after pg v9.
   const pool = new pg.Pool({
     connectionString: url.replace(/sslmode=(require|prefer|verify-ca)/, 'sslmode=verify-full'),
@@ -32,20 +35,28 @@ export async function openPgStore(url, legacyJsonFile, { lazy = false } = {}) {
   // rendered for Postgres and applied once through schema_migrations.
   await migratePg(pool);
 
-  const db = { players: {}, houses: {} };
-  if (lazy) {
-    for (const r of (await pool.query(`select id, data->>'name' as name, data->>'house' as house, data->>'home' as home from players`)).rows) {
-      db.players[r.id] = { __stub: true, id: r.id, name: r.name, house: r.house, home: r.home };
-    }
-  } else {
-    for (const r of (await pool.query('select id, data from players')).rows) db.players[r.id] = r.data;
-  }
-  for (const r of (await pool.query('select code, data from houses')).rows) db.houses[r.code] = r.data;
+  const db = sharedDb ?? { players: {}, houses: {} };
+  // Read everything before replacing anything: a failed read during a switch must leave the world
+  // that is still being served exactly as it was.
+  const playerRows = (await pool.query(lazy
+    ? `select id, data->>'name' as name, data->>'house' as house, data->>'home' as home from players`
+    : 'select id, data from players')).rows;
+  const houseRows = (await pool.query('select code, data from houses')).rows;
   // An account's coins live in their own column; it wins over the copy in the player's JSON.
   // written: the coins value last written per player, so a value that differs was edited in the database by hand.
   const written = {};
   const readCoins = 'select player_id, coins from accounts where coins is not null';
-  for (const r of (await pool.query(readCoins)).rows) {
+  const coinRows = (await pool.query(readCoins)).rows;
+
+  for (const key of Object.keys(db.players)) delete db.players[key];
+  for (const key of Object.keys(db.houses)) delete db.houses[key];
+  for (const r of playerRows) {
+    db.players[r.id] = lazy
+      ? { __stub: true, id: r.id, name: r.name, house: r.house, home: r.home }
+      : r.data;
+  }
+  for (const r of houseRows) db.houses[r.code] = r.data;
+  for (const r of coinRows) {
     if (db.players[r.player_id]) db.players[r.player_id].coins = written[r.player_id] = r.coins;
   }
 

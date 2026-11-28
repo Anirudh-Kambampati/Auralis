@@ -14,6 +14,7 @@ import { addConnector, connectorView, hideEvent, leetcodeTask, removeConnector, 
 import { focus as focusHandlers, chat as chatHandlers } from './handlers.js';
 import { world as worldHandlers } from './world.js';
 import { social as socialHandlers } from './social.js';
+import { createDbRuntime } from './db/index.js';
 import {
   tail, pushTail, warm, dmView as dmViewInCache, groupsView as groupsViewInCache, mutedView, seenView, threadMuted, setMute, muting, serverThread,
   noteSeen, flushSeen, makeRefreshThread, loadPlayerThreads, noteThread as noteThreadInCache,
@@ -49,11 +50,26 @@ const legacy = path.join(root, 'data.json');
 // LAZY_PLAYERS=1 boots with a stub per player and reads the full row on demand (see
 // docs/superpowers/specs/2026-11-19-lazy-player-loading.md). Off by default until it has had a release.
 const LAZY_PLAYERS = process.env.LAZY_PLAYERS === '1';
-const store = process.env.DATABASE_URL
-  ? await openPgStore(process.env.DATABASE_URL, legacy, { lazy: LAZY_PLAYERS })
-  : openStore(process.env.DB_FILE || path.join(root, 'auralis.db'), legacy, { lazy: LAZY_PLAYERS });
-console.log(`Storage: ${process.env.DATABASE_URL ? 'Postgres (DATABASE_URL)' : 'local SQLite'}; files: ${files ? 'Neon Object Storage' : 'off'}${LAZY_PLAYERS ? '; players loaded on demand' : ''}`);
-const { db } = store;
+// Neon stays the only active database unless a backup-verified switch moves the app to Supabase.
+// Off (and free of extra queries) unless DATABASE_FAILOVER_ENABLED=1 — see docs/database-recovery.md.
+let store = null;
+const dbRuntime = await createDbRuntime({
+  env: process.env,
+  logger: console,
+  lazy: LAZY_PLAYERS,
+  legacy,
+  openPgStore,
+  // The in-memory world is the same object across a switch, so every reference to `db` stays valid.
+  onSwitched: ({ store: next }) => { store = next; },
+});
+if (dbRuntime.enabled) store = await dbRuntime.bootstrap();
+else {
+  store = process.env.DATABASE_URL
+    ? await openPgStore(process.env.DATABASE_URL, legacy, { lazy: LAZY_PLAYERS })
+    : openStore(process.env.DB_FILE || path.join(root, 'auralis.db'), legacy, { lazy: LAZY_PLAYERS });
+}
+console.log(`Storage: ${process.env.DATABASE_URL ? 'Postgres (DATABASE_URL)' : 'local SQLite'}; files: ${files ? 'Neon Object Storage' : 'off'}${LAZY_PLAYERS ? '; players loaded on demand' : ''}${dbRuntime.enabled ? `; failover: ${dbRuntime.manager.state}` : ''}`);
+const db = dbRuntime.enabled ? dbRuntime.db : store.db;
 
 // A lazy boot keeps a stub per player (id, name, house, home) and reads the full row when it is needed.
 // Hydration replaces the stub in place, so every later `db.players[id]` finds the real row.
@@ -259,7 +275,10 @@ if (namedTodos || todoRefs) {
 let saveTimer = null;
 const save = () => {
   clearTimeout(saveTimer);
-  saveTimer = setTimeout(store.saveAll, 500);
+  // A provider switch has frozen writes: the world in memory is the buffer, and it is flushed into
+  // whichever database became authoritative when the switch resumes writes.
+  if (dbRuntime.writesFrozen()) return;
+  saveTimer = setTimeout(() => store.saveAll(), 500);
 };
 
 // Chat used to ride on the player and house rows. It lives only in `messages`/`threads` now, so the rows
@@ -1276,8 +1295,12 @@ async function health(res) {
     Promise.resolve().then(() => store.ping?.()).catch(() => false),
     new Promise((resolve) => { timer = setTimeout(() => resolve(false), HEALTH_TIMEOUT_MS); }),
   ]).finally(() => clearTimeout(timer));
+  // The provider state is operational, not secret; it says which database is answering.
+  const db = dbRuntime.enabled
+    ? { state: dbRuntime.manager.state, provider: dbRuntime.manager.activeProvider, blocked: dbRuntime.manager.blocked }
+    : undefined;
   res.writeHead(ok ? 200 : 503, { 'content-type': 'application/json', 'cache-control': 'no-store' })
-    .end(JSON.stringify(ok ? { ok: true, storage: 'ok' } : { ok: false, storage: 'down' }));
+    .end(JSON.stringify(ok ? { ok: true, storage: 'ok', db } : { ok: false, storage: 'down', db }));
 }
 
 // Spotify's sign-in happens in the browser, which cannot carry an Authorization header across a redirect,
@@ -1370,6 +1393,11 @@ const server = http.createServer((req, res) => {
   }
   if (req.method === 'OPTIONS') return res.writeHead(originOk(origin) ? 204 : 403).end();
   if (path === '/api/health') return health(res);
+  // Operator-only database administration (backup, restore, failover). Absent without ADMIN_TOKEN.
+  if (dbRuntime.admin && path.startsWith('/api/db/')) {
+    void dbRuntime.admin.handle(req, res);
+    return;
+  }
   if (path === '/api/connectors/spotify/start' && req.method === 'POST') return spotifyStart(req, res);
   if (path === '/api/connectors/spotify/callback' && req.method === 'GET') return spotifyCallback(req, res);
   if (path === '/api/connectors/spotify/control' && req.method === 'POST') return spotifyControlRoute(req, res);
@@ -1508,6 +1536,9 @@ server.on('clientError', (err, socket) => {
 });
 
 server.listen(PORT, () => console.log(`Auralis server on http://localhost:${PORT}`));
+// Health checks and scheduled backups start once a store exists. Resuming writes flushes the world
+// that was held in memory during a switch into the newly authoritative database.
+if (dbRuntime.enabled) dbRuntime.start({ onWritesResumed: () => store.saveAll() });
 
 // A restart (a deploy, a Render cycle) stops taking connections, closes the sockets, writes the save
 // that is still on its timer and closes the pool, then exits. Ten seconds is the cap: a host that
@@ -1518,6 +1549,7 @@ async function shutdown(signal) {
   stopping = true;
   console.log(`${signal}: shutting down`);
   const done = (async () => {
+    dbRuntime.stop();
     server.close();
     for (const ws of wss.clients) ws.close(1001, 'restarting');
     wss.close();

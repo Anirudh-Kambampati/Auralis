@@ -14,6 +14,17 @@ services:
         value: "24"
       - key: DATABASE_URL
         sync: false
+      # Database failover (docs/database-recovery.md). Off unless DATABASE_FAILOVER_ENABLED is 1.
+      - key: DATABASE_FAILOVER_ENABLED
+        sync: false # 1 to enable backups, health checks and failover
+      - key: SUPABASE_DATABASE_URL
+        sync: false # the Supabase POSTGRES connection string, not the project URL
+      - key: BACKUP_S3_BUCKET
+        sync: false # or BACKUP_STORAGE_PATH on a paid plan with a disk
+      - key: BACKUP_ENCRYPTION_KEY
+        sync: false
+      - key: ADMIN_TOKEN
+        sync: false # enables /api/db/* operator routes
       - key: AWS_ACCESS_KEY_ID
         sync: false
       - key: AWS_SECRET_ACCESS_KEY
