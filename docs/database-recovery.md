@@ -1,5 +1,149 @@
 # Database backups, failover and recovery
 
+## Start here
+
+This is the short version, for someone who has not read the rest of the file. It takes about fifteen
+minutes and leaves you with a backup taken every day and a spare database that stays empty until Neon
+fails. **Nothing changes for players until step 4.** Every step says what you should see before you move
+on.
+
+You need: a Supabase account (free) and access to the `auralis-server` service on Render. You do **not**
+need a new storage account; the bucket Auralis already uses is reused in step 3.
+
+### 1. Create the spare database
+
+1. Open https://supabase.com/dashboard and click **New project**.
+2. Name it `auralis-spare`, choose the region nearest your Neon database (**Southeast Asia
+   (Singapore)** for the current setup), and let Supabase generate the database password.
+3. **Copy that password into a password manager before clicking Create.** It is shown once and is needed
+   in step 2.
+
+**You should see:** the project page saying **Project is active** (about two minutes). Leave the database
+empty; the restore creates every table.
+
+### 2. Get the Postgres connection string
+
+1. In the Supabase project: **Project Settings** (the gear at the bottom of the left sidebar) →
+   **Database** → **Connection string** → the **URI** tab.
+2. Make sure it offers the **Session pooler** on port **5432**. Do not use the transaction pooler on
+   `6543`: a restore needs session-level features it does not offer.
+3. Copy the line and replace `[YOUR-DATABASE-PASSWORD]` with the password from step 1. If the password
+   contains characters like `@ : / # ? % &`, percent-encode them.
+
+**You should see:** one line shaped like this, with no `[` or `]` left and no spaces:
+
+```
+postgresql://postgres.<project-ref>:<password>@aws-1-<region>.pooler.supabase.com:5432/postgres
+```
+
+Keep this line out of chat, screenshots and git. It is pasted into exactly two places: the Render
+environment in step 4, and (only if you want to test it first) the untracked `.env.local` file.
+
+### 3. Reuse the bucket you already have
+
+The server already stores room snapshots in Neon Object Storage, in a bucket called `assets`, using the
+`AWS_*` values that are already set on Render. Backups go to `auralis/backups/` in that same bucket.
+There is nothing to create; you only set `BACKUP_S3_BUCKET=assets` in step 4.
+
+**You should see:** nothing yet. This step is a decision, not an action. (A separate bucket works too,
+but it must be reachable with those same `AWS_*` credentials.)
+
+### 4. Turn it on in Render
+
+1. Open https://dashboard.render.com, choose **auralis-server**, then **Environment** in the left menu.
+2. Click **Add Environment Variable** once per row below.
+
+| Name | Value |
+| --- | --- |
+| `DATABASE_FAILOVER_ENABLED` | `1` |
+| `SUPABASE_DATABASE_URL` | the line from step 2 |
+| `SUPABASE_URL` | `https://<project-ref>.supabase.co` (optional; only used for a sanity check) |
+| `BACKUP_S3_BUCKET` | `assets` |
+| `BACKUP_ENCRYPTION_KEY` | a long random password, saved in a password manager |
+| `ADMIN_TOKEN` | a second long random password, saved in a password manager |
+
+For the two passwords:
+
+```bash
+node -e "console.log(require('crypto').randomBytes(32).toString('base64url'))"
+```
+
+3. Click **Save changes**.
+
+**You should see:** Render redeploys on its own and reaches **Live** in a few minutes. If it goes to
+**Deploy failed** instead, open the log: the first `[database]` line names the exact variable that is
+missing or malformed. To go back to exactly how Auralis ran before, delete
+`DATABASE_FAILOVER_ENABLED`, save, and the service boots normally again.
+
+### 5. Check that it is watching, not switching
+
+Open `https://<your-render-address>/api/health`.
+
+**You should see:**
+
+```json
+{"ok":true,"storage":"ok","db":{"state":"PRIMARY_NEON","provider":"neon","blocked":false}}
+```
+
+`PRIMARY_NEON` means Neon is still the only database being used: the monitor is running and Supabase has
+not been touched. Anything other than that, or `"ok":false`, means stop and read the log before going on.
+
+### 6. Take the first backup
+
+In a terminal, set two values for the commands below:
+
+```bash
+SERVER=https://<your-render-address>   # no trailing slash
+ADMIN_TOKEN=<the token from step 4>
+```
+
+Take one backup now:
+
+```bash
+curl -s -X POST "$SERVER/api/db/backup" -H "authorization: Bearer $ADMIN_TOKEN" -H "content-type: application/json" -d '{"reason":"first backup"}'
+```
+
+**You should see:** `"ok":true`, an `"id"` like `2026-11-29T09-15-00Z-neon-a1b2c3`, `"status":"valid"`,
+`"encrypted":true`, and a `counts` object listing your tables with row numbers. Then list what is stored:
+
+```bash
+curl -s "$SERVER/api/db/backups" -H "authorization: Bearer $ADMIN_TOKEN"
+```
+
+**You should see:** `{"backups":[{...}]}` with the backup you just made, newest first. From now on a new
+one is taken every 24 hours without anyone doing anything.
+
+### 7. Prove the backup restores (recommended)
+
+A backup that has never been restored is an assumption. This restores the backup into the **empty
+Supabase** database; the route refuses to touch the live Neon one unless you explicitly override it.
+
+```bash
+curl -s -X POST "$SERVER/api/db/restore" -H "authorization: Bearer $ADMIN_TOKEN" -H "content-type: application/json" -d '{"id":"<id from step 6>","confirm":"<the same id>"}'
+```
+
+**You should see:** `"ok":true` and a `target` naming the Supabase host and `postgres` database. The row
+counts in Supabase now match the backup. If you see `ACTIVE_DATABASE_PROTECTED`, the request was pointed
+at the live database and was refused, which is the guard working.
+
+The copy left in Supabase is dormant: nothing reads or writes it until a real failover, and the next
+restore replaces it.
+
+### What you have now, and what you do not
+
+- **Have:** a validated, encrypted backup every 24 hours; automatic failover after three failed health
+  probes (about three minutes by default); an operator-only API at `/api/db/*` for backup, restore and
+  failover; a manual, approval-gated failback to Neon.
+- **Have not:** zero data loss. Up to one backup interval of writes is lost in a failover, and the
+  response says how much.
+- **Have not:** an always-ready spare. Free Supabase projects pause after a week of no activity, and
+  nothing here contacts Supabase while Neon is healthy, so before relying on it, wake it in the Supabase
+  dashboard. A paused project fails the switch safely rather than half-completing it.
+- **To turn it all off:** delete `DATABASE_FAILOVER_ENABLED` in Render and save. Backups already stored
+  stay in the bucket; Auralis runs exactly as it did before this feature.
+
+---
+
 Neon is the one active database. Supabase is a dormant second Postgres that is touched only when Neon
 cannot serve, and only after a validated backup has been restored into it. There is **no continuous
 replication and no dual write** — that is a deliberate trade to stay inside the free tiers, and it is
