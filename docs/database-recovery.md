@@ -187,8 +187,10 @@ psql "$SUPABASE_DATABASE_URL" -c 'select version from schema_migrations order by
    code never derives one from the other.
 3. Prefer the **session pooler** (port `5432`) or the direct connection. The transaction pooler
    (port `6543`) does not support everything a restore needs.
-4. Keep `sslmode=require` in the string. The server upgrades it to `verify-full`, the same as it does
-   for Neon.
+4. Paste the URI exactly as the dashboard shows it. It has no `sslmode`, which is fine: the server adds
+   `sslmode=verify-full` when it is missing (`require`, `prefer` and `verify-ca` are upgraded to it too),
+   the same as it does for Neon. A loopback URL is left alone so a local Postgres without a certificate
+   still works.
 5. Add it to Render as a secret. Do not put it in the website's environment: the front end never talks
    to Postgres.
 6. Free Supabase projects pause after a week of inactivity. A paused fallback cannot accept a restore

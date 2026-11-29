@@ -12,6 +12,7 @@ import os from 'node:os';
 import zlib from 'node:zlib';
 import crypto from 'node:crypto';
 import { spawn as nodeSpawn } from 'node:child_process';
+import { withSslMode } from './config.js';
 import { TABLES, MIGRATIONS } from '../schema.js';
 import { safeMessage } from './errors.js';
 
@@ -26,8 +27,9 @@ export class DumpError extends Error {
 
 export const REQUIRED_TABLES = ['players', 'houses', 'accounts'];
 
-// Postgres URLs from Neon say sslmode=require; spell out verify-full, the same as the store does.
-const pgUrl = (url) => String(url).replace(/sslmode=(require|prefer|verify-ca)/, 'sslmode=verify-full');
+// Neon URLs say sslmode=require and Supabase's say nothing; both are spelled out as verify-full,
+// the same as the store does.
+const pgUrl = withSslMode;
 
 function tempDir(prefix = 'auralis-dump-') {
   return fs.mkdtempSync(path.join(os.tmpdir(), prefix));

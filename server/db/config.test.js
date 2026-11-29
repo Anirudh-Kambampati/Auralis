@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { loadConfig, validateConfig, describeTarget, sameTarget, projectRefOf, redactedConfig } from './config.js';
+import { loadConfig, validateConfig, describeTarget, sameTarget, projectRefOf, redactedConfig, withSslMode } from './config.js';
 import { createLocalStorage, encryptBackup, decryptBackup, isEncrypted, createStorage, StorageError } from './storage.js';
 import { createStateStore, DB_STATE, StateError } from './state.js';
 
@@ -71,6 +71,19 @@ test('bad numbers and a bad provider are configuration errors', () => {
   const config = loadConfig({ DATABASE_PROVIDER: 'mysql', BACKUP_INTERVAL_HOURS: '-2' });
   assert.ok(config.problems.some((p) => p.includes('DATABASE_PROVIDER')));
   assert.ok(config.problems.some((p) => p.includes('BACKUP_INTERVAL_HOURS')));
+});
+
+test('a Postgres URL is always encrypted, and loopback is left alone', () => {
+  const supa = 'postgresql://postgres.cyznwhoqrjpgviilrubu:secret@aws-1-ap-southeast-1.pooler.supabase.com:5432/postgres';
+  // The Supabase dashboard hands this out with no query string at all.
+  assert.equal(withSslMode(supa), `${supa}?sslmode=verify-full`);
+  assert.equal(withSslMode(`${supa}?sslmode=require`), `${supa}?sslmode=verify-full`);
+  assert.equal(withSslMode(`${supa}?application_name=auralis`), `${supa}?application_name=auralis&sslmode=verify-full`);
+  // A local Postgres has no certificate to verify.
+  assert.equal(withSslMode('postgresql://u:p@localhost:5432/auralis'), 'postgresql://u:p@localhost:5432/auralis');
+  assert.equal(withSslMode('postgresql://u:p@127.0.0.1/auralis'), 'postgresql://u:p@127.0.0.1/auralis');
+  // A libpq key=value string is not a URL and keeps its own rules.
+  assert.equal(withSslMode('host=localhost dbname=auralis'), 'host=localhost dbname=auralis');
 });
 
 test('descriptions never contain the password', () => {

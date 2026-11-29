@@ -173,6 +173,30 @@ export function describeTarget(url) {
   }
 }
 
+const LOOPBACK_HOST = /^(localhost|127\.0\.0\.1|::1|\[::1\])$/i;
+
+/**
+ * Puts SSL into a Postgres URL. Both providers refuse an unencrypted connection, and the Supabase
+ * dashboard hands out a URI with no `sslmode` at all, so a copied string used to connect in plaintext
+ * (and be refused). Spell out verify-full when the URL is silent and upgrade the weaker modes the
+ * dashboards use. Loopback is left alone so a local Postgres with no certificate keeps working.
+ */
+export function withSslMode(url) {
+  const raw = String(url ?? '');
+  if (!/^postgres(ql)?:\/\//i.test(raw)) return raw;
+  if (/[?&]sslmode=/i.test(raw)) {
+    return raw.replace(/([?&]sslmode=)(require|prefer|verify-ca)\b/i, '$1verify-full');
+  }
+  let host;
+  try {
+    host = new URL(raw).hostname;
+  } catch {
+    return raw;
+  }
+  if (LOOPBACK_HOST.test(host)) return raw;
+  return `${raw}${raw.includes('?') ? '&' : '?'}sslmode=verify-full`;
+}
+
 export function sameTarget(a, b) {
   const x = describeTarget(a);
   const y = describeTarget(b);

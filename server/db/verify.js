@@ -6,6 +6,7 @@
 // which is the failure that matters here.
 import { TABLES } from '../schema.js';
 import { safeMessage } from './errors.js';
+import { withSslMode } from './config.js';
 
 /**
  * @param {{connect?: (url: string) => Promise<any>, logger?: Console}} options
@@ -15,7 +16,7 @@ export function createInspector({ connect, logger = console } = {}) {
     if (connect) return connect(url);
     const pg = (await import('pg')).default ?? (await import('pg'));
     const client = new pg.Client({
-      connectionString: String(url).replace(/sslmode=(require|prefer|verify-ca)/, 'sslmode=verify-full'),
+      connectionString: withSslMode(url),
       connectionTimeoutMillis: 15_000,
       query_timeout: 30_000,
       application_name: 'auralis-verify',
