@@ -23,12 +23,16 @@ empty; the restore creates every table.
 
 ### 2. Get the Postgres connection string
 
-1. In the Supabase project: **Project Settings** (the gear at the bottom of the left sidebar) →
-   **Database** → **Connection string** → the **URI** tab.
-2. Make sure it offers the **Session pooler** on port **5432**. Do not use the transaction pooler on
-   `6543`: a restore needs session-level features it does not offer.
-3. Copy the line and replace `[YOUR-DATABASE-PASSWORD]` with the password from step 1. If the password
-   contains characters like `@ : / # ? % &`, percent-encode them.
+1. Open the project and click **Connect** at the top of the page, next to the project name. The direct
+   link is `https://supabase.com/dashboard/project/<project-ref>?showConnect=true`.
+2. In the dialog, choose **Session pooler** and leave **Type** on **URI**. Do not use the transaction
+   pooler on `6543`: a restore needs session-level features it does not offer.
+3. Copy the string and replace `[YOUR-DATABASE-PASSWORD]` with the password from step 1. If you no
+   longer have it, use **Reset database password** in the same dialog; nothing is connected yet, so a
+   reset costs nothing. If the password contains characters like `@ : / # ? % &`, percent-encode them.
+
+This is **not** under *Project Settings → Database*. That page now shows only compute, disk and the
+password reset, and looking for the string there is the most common place to get stuck.
 
 **You should see:** one line shaped like this, with no `[` or `]` left and no spaces:
 
@@ -326,11 +330,14 @@ psql "$SUPABASE_DATABASE_URL" -c 'select version from schema_migrations order by
 
 1. Create the project. Leave it empty: the application creates every table through
    `server/schema.js` migrations during a restore.
-2. **Copy the Postgres connection string** from *Project Settings → Database → Connection string → URI*.
-   That is `SUPABASE_DATABASE_URL`. The project URL `https://<ref>.supabase.co` is **not** it and this
-   code never derives one from the other.
-3. Prefer the **session pooler** (port `5432`) or the direct connection. The transaction pooler
-   (port `6543`) does not support everything a restore needs.
+2. **Copy the Postgres connection string**: open the project, click **Connect** at the top of the page
+   (or open `https://supabase.com/dashboard/project/<ref>?showConnect=true`), and choose **Session
+   pooler** with the **URI** type. That is `SUPABASE_DATABASE_URL`. The project URL
+   `https://<ref>.supabase.co` is **not** it and this code never derives one from the other. *Project
+   Settings → Database* does not carry the string; it holds compute, disk and the password reset.
+3. Use the **session pooler** (port `5432`). The direct connection is IPv6-only unless the project has
+   the IPv4 add-on, which many hosts cannot reach. The transaction pooler (port `6543`) does not support
+   everything a restore needs.
 4. Paste the URI exactly as the dashboard shows it. It has no `sslmode`, which is fine: the server adds
    `sslmode=verify-full` when it is missing (`require`, `prefer` and `verify-ca` are upgraded to it too),
    the same as it does for Neon. A loopback URL is left alone so a local Postgres without a certificate

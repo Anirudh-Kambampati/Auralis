@@ -88,8 +88,10 @@ Neon is the only active database. `docs/database-recovery.md` is the full runboo
 
 1. Create an S3-compatible bucket for backups (Neon Object Storage, R2 or S3) **before** enabling this:
    a free Render service has no durable disk.
-2. In Supabase, copy *Project Settings → Database → Connection string → URI*. That is
-   `SUPABASE_DATABASE_URL`; the project URL is not a connection string.
+2. In Supabase, open the project and click **Connect** at the top of the page (or open
+   `https://supabase.com/dashboard/project/<ref>?showConnect=true`), then choose **Session pooler** and
+   the **URI** type. That is `SUPABASE_DATABASE_URL`; the project URL is not a connection string.
+   *Project Settings → Database* only shows compute, disk and the password reset.
 3. In Render's **Environment**, add `DATABASE_FAILOVER_ENABLED=1`, `SUPABASE_DATABASE_URL`,
    `BACKUP_S3_BUCKET`, `BACKUP_ENCRYPTION_KEY` and `ADMIN_TOKEN` (the four `AWS_*` values already exist
    for room snapshots). Leave `DATABASE_AUTO_FAILOVER` unset for automatic failover.
