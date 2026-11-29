@@ -5,7 +5,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import { hashPassword, savedMessages, rowMessage, sessionRow, changedRows, threadRow, threadRowsFromWorld, RESET_MINUTES } from './store.js';
 import { migratePg } from './schema.js';
-import { withSslMode } from './db/config.js';
+import { pgConnection } from './db/config.js';
 
 const TOKEN_DAYS = 30;
 const sha = (s) => crypto.createHash('sha256').update(s).digest('hex');
@@ -16,10 +16,10 @@ const sha = (s) => crypto.createHash('sha256').update(s).digest('hex');
 // every handler already holds a reference to it, so switching fills the same object rather than
 // replacing it (see server/db/manager.js).
 export async function openPgStore(url, legacyJsonFile, { lazy = false, db: sharedDb = null } = {}) {
-  // Neon URLs say sslmode=require and Supabase's say nothing at all; both are spelled out as
-  // verify-full so the connection is encrypted and certificates stay checked after pg v9.
+  // Neon's public certificate is verified in full; Supabase's self-signed chain is encrypted without
+  // verification, which is the only thing its pooler allows (see pgConnection in server/db/config.js).
   const pool = new pg.Pool({
-    connectionString: withSslMode(url),
+    ...pgConnection(url),
     max: 5,
     // A database that stopped answering (Neon asleep, a network drop) used to hold every connect
     // attempt for over a minute, with saves stacked behind it. Fail fast and let the breaker take over.

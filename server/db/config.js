@@ -197,6 +197,45 @@ export function withSslMode(url) {
   return `${raw}${raw.includes('?') ? '&' : '?'}sslmode=verify-full`;
 }
 
+const SUPABASE_HOST = /(^|\.)(supabase\.co|supabase\.com)$/i;
+
+function parsePostgresUrl(url) {
+  const raw = String(url ?? '');
+  if (!/^postgres(ql)?:\/\//i.test(raw)) return null;
+  try {
+    return new URL(raw);
+  } catch {
+    return null;
+  }
+}
+
+export function isSupabaseUrl(url) {
+  const parsed = parsePostgresUrl(url);
+  return Boolean(parsed && SUPABASE_HOST.test(parsed.hostname));
+}
+
+/**
+ * Options for `pg`. `pg` 8 treats sslmode=require as verify-full, and Supabase's pooler presents a
+ * chain signed by its own CA, so verification can never pass there; Supabase's own guidance is to
+ * encrypt without checking identity. Neon's certificate is publicly trusted and is verified in full.
+ */
+export function pgConnection(url) {
+  const raw = String(url ?? '');
+  const parsed = parsePostgresUrl(raw);
+  if (!parsed || !SUPABASE_HOST.test(parsed.hostname)) return { connectionString: withSslMode(raw) };
+  parsed.searchParams.delete('sslmode');
+  return { connectionString: parsed.toString(), ssl: { rejectUnauthorized: false } };
+}
+
+/** The same rule for binaries that take a URL (pg_dump/pg_restore), where libpq owns the semantics. */
+export function pgToolUrl(url) {
+  const raw = String(url ?? '');
+  const parsed = parsePostgresUrl(raw);
+  if (!parsed || !SUPABASE_HOST.test(parsed.hostname)) return withSslMode(raw);
+  parsed.searchParams.set('sslmode', 'require');
+  return parsed.toString();
+}
+
 export function sameTarget(a, b) {
   const x = describeTarget(a);
   const y = describeTarget(b);

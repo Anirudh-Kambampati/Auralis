@@ -12,7 +12,7 @@ import os from 'node:os';
 import zlib from 'node:zlib';
 import crypto from 'node:crypto';
 import { spawn as nodeSpawn } from 'node:child_process';
-import { withSslMode } from './config.js';
+import { pgConnection, pgToolUrl } from './config.js';
 import { TABLES, MIGRATIONS } from '../schema.js';
 import { safeMessage } from './errors.js';
 
@@ -27,9 +27,9 @@ export class DumpError extends Error {
 
 export const REQUIRED_TABLES = ['players', 'houses', 'accounts'];
 
-// Neon URLs say sslmode=require and Supabase's say nothing; both are spelled out as verify-full,
-// the same as the store does.
-const pgUrl = withSslMode;
+// The URL handed to the client tools. Same TLS rule as the store, but expressed as a URL the
+// binary understands (see pgToolUrl in server/db/config.js).
+const pgUrl = pgToolUrl;
 
 function tempDir(prefix = 'auralis-dump-') {
   return fs.mkdtempSync(path.join(os.tmpdir(), prefix));
@@ -130,7 +130,7 @@ export function createLogicalDumper({ connect, now = Date.now } = {}) {
     if (connect) return connect(url);
     const pg = (await import('pg')).default ?? (await import('pg'));
     const client = new pg.Client({
-      connectionString: pgUrl(url),
+      ...pgConnection(url),
       connectionTimeoutMillis: 15_000,
       query_timeout: 60_000,
       application_name: 'auralis-backup',

@@ -339,9 +339,9 @@ psql "$SUPABASE_DATABASE_URL" -c 'select version from schema_migrations order by
    the IPv4 add-on, which many hosts cannot reach. The transaction pooler (port `6543`) does not support
    everything a restore needs.
 4. Paste the URI exactly as the dashboard shows it. It has no `sslmode`, which is fine: the server adds
-   `sslmode=verify-full` when it is missing (`require`, `prefer` and `verify-ca` are upgraded to it too),
-   the same as it does for Neon. A loopback URL is left alone so a local Postgres without a certificate
-   still works.
+   TLS itself. Supabase is encrypted but not chain-verified, because its pooler presents a certificate
+   signed by Supabase's own CA (the same choice Supabase documents); Neon is verified in full. A loopback
+   URL is left alone so a local Postgres without a certificate still works.
 5. Add it to Render as a secret. Do not put it in the website's environment: the front end never talks
    to Postgres.
 6. Free Supabase projects pause after a week of inactivity. A paused fallback cannot accept a restore
@@ -367,6 +367,10 @@ psql "$SUPABASE_DATABASE_URL" -c 'select version from schema_migrations order by
 - **Migrations are not run against both databases at boot.** Only the active provider is migrated. A
   restore carries the backup's recorded migration set, and a backup whose versions the target lacks is
   refused (`SCHEMA_MISMATCH`).
+- **Supabase's TLS chain is not verified.** Its pooler presents a certificate signed by Supabase's own
+  CA, so a chain check can never pass there. Connections to Supabase are encrypted but the server's
+  identity is not checked, which is what Supabase's own documentation recommends; Neon is verified in
+  full, host name included.
 - **Verification is structural plus row counts**, not a byte-for-byte checksum of every row. Backups are
   checksummed (sha256) end to end, and a restore that is missing migrations, tables or rows fails.
 

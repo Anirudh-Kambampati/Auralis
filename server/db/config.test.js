@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { loadConfig, validateConfig, describeTarget, sameTarget, projectRefOf, redactedConfig, withSslMode } from './config.js';
+import { loadConfig, validateConfig, describeTarget, sameTarget, projectRefOf, redactedConfig, withSslMode, pgConnection, pgToolUrl } from './config.js';
 import { createLocalStorage, encryptBackup, decryptBackup, isEncrypted, createStorage, StorageError } from './storage.js';
 import { createStateStore, DB_STATE, StateError } from './state.js';
 
@@ -84,6 +84,23 @@ test('a Postgres URL is always encrypted, and loopback is left alone', () => {
   assert.equal(withSslMode('postgresql://u:p@127.0.0.1/auralis'), 'postgresql://u:p@127.0.0.1/auralis');
   // A libpq key=value string is not a URL and keeps its own rules.
   assert.equal(withSslMode('host=localhost dbname=auralis'), 'host=localhost dbname=auralis');
+});
+
+test('Supabase is encrypted without a chain check, Neon is verified in full', () => {
+  const supa = 'postgresql://postgres.cyznwhoqrjpgviilrubu:secret@aws-1-ap-southeast-1.pooler.supabase.com:5432/postgres';
+  // Its pooler presents a chain signed by Supabase's own CA, so verify-full can never pass there.
+  const options = pgConnection(supa);
+  assert.deepEqual(options.ssl, { rejectUnauthorized: false });
+  assert.equal(options.connectionString, supa);
+  assert.ok(!options.connectionString.includes('sslmode='));
+
+  const neon = 'postgresql://u:p@ep-cool-1.ap-southeast-1.aws.neon.tech/auralis';
+  assert.deepEqual(pgConnection(neon), { connectionString: `${neon}?sslmode=verify-full` });
+
+  // The client tools follow libpq's own meaning of require: encrypt, do not verify.
+  assert.ok(pgToolUrl(supa).endsWith('sslmode=require'));
+  assert.ok(pgToolUrl(neon).endsWith('sslmode=verify-full'));
+  assert.equal(pgToolUrl('postgresql://u:p@localhost:5432/auralis'), 'postgresql://u:p@localhost:5432/auralis');
 });
 
 test('descriptions never contain the password', () => {
