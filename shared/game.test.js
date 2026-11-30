@@ -209,19 +209,26 @@ test('turning: bed, bed-adjacent furniture and rugs rotate, sideways swaps the f
   assert.equal(canRotate('rug'), true);
   assert.equal(canRotate('roundRug'), true);
   assert.equal(canRotate('runnerRug'), true);
-  assert.equal(canRotate('wardrobe'), false);
-  assert.equal(canRotate('tv'), false);
   assert.deepEqual(footprint({ item: 'bed', rot: 1 }), { w: 3, h: 2 });
   assert.deepEqual(footprint({ item: 'daybed', rot: 1 }), { w: 1, h: 2 });
   assert.deepEqual(footprint({ item: 'rug', rot: 1 }), { w: 2, h: 3 });
-  assert.deepEqual(footprint({ item: 'wardrobe', rot: 1 }), { w: 2, h: 1 });
+  assert.deepEqual(footprint({ item: 'wardrobe', rot: 1 }), { w: 1, h: 2 });
   assert.deepEqual([0, 1, 2, 3].map((rot) => nextRot({ item: 'bed', rot })), [1, 2, 3, 0]);
   assert.deepEqual([0, 1, 2, 3].map((rot) => nextRot({ item: 'daybed', rot })), [1, 2, 3, 0]);
   assert.equal(nextRot({ item: 'roundRug', rot: 1 }), 2); // rugs turn all the way round
   assert.equal(nextRot({ item: 'nightstand' }), 2);
-  assert.equal(nextRot({ item: 'wardrobe' }), 0);
-  assert.equal(nextRot({ item: 'tv' }), 0);
-  assert.equal(nextRot({ item: 'arcade' }), 0);
+  assert.equal(canRotate('sofa'), true); // seats turn all the way round
+  assert.equal(canRotate('chair'), true);
+  assert.deepEqual([0, 1, 2, 3].map((rot) => nextRot({ item: 'chair', rot })), [1, 2, 3, 0]);
+  assert.deepEqual(footprint({ item: 'sofa', rot: 1 }), { w: 1, h: 3 });
+  assert.equal(canRotate('desk'), true); // so do desks and tables
+  assert.deepEqual(footprint({ item: 'poolTable', rot: 1 }), { w: 2, h: 3 });
+  assert.equal(nextRot({ item: 'sideTable', rot: 0 }), 2);
+  assert.deepEqual([0, 1, 3].map((rot) => nextRot({ item: 'wardrobe', rot })), [1, 3, 0]); // never its back
+  assert.equal(nextRot({ item: 'tv', rot: 1 }), 2);
+  assert.deepEqual([0, 1, 2, 3].map((rot) => nextRot({ item: 'fridge', rot })), [1, 2, 3, 0]);
+  assert.equal(nextRot({ item: 'arcade' }), 2); // one-tile pieces turn front to back
+  assert.deepEqual([0, 1, 3].map((rot) => nextRot({ item: 'fireplace', rot })), [1, 3, 0]);
   const room = { furniture: [{ item: 'bed', x: 0, y: 4, rot: 1 }] }; // a 2x3 bed turned: 3 wide, 2 deep
   assert.equal(canPlace(room, 'plant', 2, 4), false); // within footprint
   assert.equal(canPlace(room, 'plant', 3, 4), true); // beside footprint

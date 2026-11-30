@@ -1288,13 +1288,22 @@ if (process.env.RENDER_EXTERNAL_URL) setInterval(() => fetch(`${process.env.REND
 
 // Readiness, not liveness: a process whose database is unreachable is not ready to take traffic, and
 // answering `ok` from a constant is how a host keeps sending requests to a server that cannot serve them.
+//
+// But every ping wakes Neon, and Render asks for this page every few seconds while our own keep-awake call asks
+// every 10 minutes: asked of the database each time, those kept Neon's compute running around the clock and used up
+// the free month's hours. So while nobody is online the answer is reused for an hour; with players on, the game is
+// using the database anyway and each check asks it again.
 const HEALTH_TIMEOUT_MS = 2000;
+const QUIET_HEALTH_MS = 60 * 60_000;
+let lastHealth = { at: 0, ok: false };
 async function health(res) {
   let timer;
-  const ok = await Promise.race([
+  const reuse = !sockets.size && lastHealth.ok && Date.now() - lastHealth.at < QUIET_HEALTH_MS;
+  const ok = reuse ? true : await Promise.race([
     Promise.resolve().then(() => store.ping?.()).catch(() => false),
     new Promise((resolve) => { timer = setTimeout(() => resolve(false), HEALTH_TIMEOUT_MS); }),
   ]).finally(() => clearTimeout(timer));
+  if (!reuse) lastHealth = { at: Date.now(), ok: !!ok };
   // The provider state is operational, not secret; it says which database is answering.
   const db = dbRuntime.enabled
     ? { state: dbRuntime.manager.state, provider: dbRuntime.manager.activeProvider, blocked: dbRuntime.manager.blocked }

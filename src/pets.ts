@@ -71,11 +71,6 @@ const SPRITES: Record<string, Sprite> = {
       '..oaooooooawwo..', '..oaaaaaaaawwo..', '..oaaaaaaawwwo..', '..oaaaaaaaaaao..', '..ob.ob..ob.ob..', '..oo.oo..oo.oo..'],
     pal: { w: '#fffaf3' }, b: -0.25, acc: [4, 1],
   },
-  axolotl: {
-    rows: ['................', '.........p.p.p..', '........pooooop.', '.......poaaaaaop', '........oaeaaeao', '.oo.....oaamaaao',
-      'oaaoooooaaaaaao.', 'oaaaaaaaaaaaao..', '.oaaaaaaaaaaao..', '..oowwwwwwwwo...', '...oa.oa..oa.oa.', '...oo.oo..oo.oo.'],
-    pal: { w: '#fff0f4' }, acc: [4, 1],
-  },
   piglet: {
     rows: ['................', '.........oo.oo..', '........oaaaaao.', '........oaeaaeao', '........oapaanno', '.o.oooooaaaaaao.',
       'oaoaaaaaaaaaao..', '..oaaaaaaaaaao..', '..oaaaaaaaaaao..', '..oabbbbbbbbao..', '..oa.oa..oa.oa..', '..oo.oo..oo.oo..'],
@@ -106,10 +101,12 @@ const SPRITES: Record<string, Sprite> = {
       '.m....mooaaaooo.', 'mmooooooaaaao...', 'm.oaaaaaaaaao...', '..oaaaaaaaaao...', '..ob.ob..ob.ob..', '..oo.oo..oo.oo..'],
     pal: { y: '#ffd27a', m: '#b89af0' }, acc: [3, 0],
   },
-  dragon: {
-    rows: ['...y........y...', '..oaaaaaaaaaao..', 'w.oaaaaaaaaaao.w', 'wwoaieaaaaieaoww', 'wwoaeeaaaaeeaoww', '.wopaaannaaapow.',
-      '..oaaaaaaaaaao..', '...oaaccccaao...', '...oaaccccaao...', '...oaaaaaaaao...', '...oao....oao...', '...oo......oo...'],
+  dragon: { // a baby dragon: big shiny eyes, tiny horns and a crest, a cream tummy, little wings and a tail tip peeking out
+    rows: ['....y......y....', '...oyobbbboyo...', '..oaaaaaaaaaao..', 'w.oaaaaaaaaaao.w', 'wwoaieaaaaieaoww', 'wwoaeeaaaaeeaoww',
+      'wwoaeeaaaaeeaoww', '.wopaaammaaapow.', '...oaaccccaao...', '...oaccccccaoyo.', '...oaoaaaaoaoo..', '...oo.o..o.oo...'],
     pal: { y: '#ffd27a', w: '#f4b6c8', c: '#fff0c8' }, acc: [2, 0],
+    frames: { flap: ['w...y......y...w', 'wo.oyobbbboyo.ow', 'wwoaaaaaaaaaaoww', '.woaaaaaaaaaaow.', '..oaieaaaaieao..', '..oaeeaaaaeeao..',
+        '..oaeeaaaaeeao..', '..opaaammaaapo..', '...oaaccccaao...', '...oaccccccaoyo.', '...oaoaaaaoaoo..', '...oo.o..o.oo...'] }, // wings up
   },
   platypus: {
     rows: ['................', '................', '........oooo....', '.......oaaaao...', '......oaaeaaao..', '......oaaaaayyyo',
@@ -364,6 +361,7 @@ export function drawPet(c: CanvasRenderingContext2D, kind: string, x: number, y:
     else if (sleeping || act === 'eat' || toot > 0.25) frame = 'down';
     else spray = toot / 0.25; // 0..1 through the toot
   }
+  if (kind === 'dragon' && flies) frame = Math.floor(now / (moving ? 110 : 200) / Math.PI) % 2 ? 'flap' : undefined; // wings beat with the bob
   const pet = petCanvas(kind, coat, frame), [ax, ay] = SPRITES[kind]?.acc ?? [0, 0];
   const scale = PET_SCALE[kind] ?? 1.0;
   const sw = pet.width * scale, sh = pet.height * scale;

@@ -12,6 +12,7 @@ import {
   coinURL, uiIconURL, AV, drawPaper, isDark, paintBlockText, drawWindow as drawWin, drawDroplet, drawHeart, tileURL, ACC_COL, ACC_COLORS, ACC_TINT, type Look,
 } from './draw';
 import { drawPet, petPos, petIconURL, seedOf, singPetAct } from './pets';
+import type { Seat } from './draw';
 import { toggleSound, soundName, soundPlaying, chime, ping, taskComplete, stopAllSounds, setVolume } from './sounds';
 import { countUnseen } from './tabBadge';
 import { syncWatch, type Watch } from './watch';
@@ -460,7 +461,9 @@ function onMessage(m: any) {
         const d = footprint(f);
         // Beds: only the pillow row is a place to lie down, so sleepers are on the bed, head on the pillow.
         const rows = it.act === 'sleep' && !f.rot ? 1 : d.h;
-        if (it.act) for (let y = 0; y < rows; y++) for (let x = 0; x < d.w; x++) acts.set(tileKey(o.x + f.x + x, o.y + f.y + y), { item: f.item, act: it.act, col: furnColor(f), z: o.y + f.y + d.h - 0.5 });
+        // A turned seat remembers how it faces, so whoever sits in it is drawn side-on or from behind to match.
+        const seat = f.rot ? { rot: f.rot, s: f.s ?? 0, x: (o.x + f.x) * T, y: (o.y + f.y) * T, w: it.w, h: it.h, flip: !!f.flip } : undefined;
+        if (it.act) for (let y = 0; y < rows; y++) for (let x = 0; x < d.w; x++) acts.set(tileKey(o.x + f.x + x, o.y + f.y + y), { item: f.item, act: it.act, col: furnColor(f), z: o.y + f.y + d.h - 0.5, seat });
         if (it.pet) toys.push({ x: o.x + f.x, y: o.y + f.y, act: it.pet });
       }
       return toys;
@@ -718,7 +721,7 @@ const furnColor = (f: Furniture) => f.col || (f.v === undefined ? undefined : co
 
 // Tiles of furniture a character can use (chairs, sofas, gym balls, treadmills...) and what they do there.
 // Tiles you can use by standing on them; z = where that piece sorts when drawn, so whoever uses it is drawn on top.
-let acts = new Map<number, { item: string; act: string; col?: string; z: number }>();
+let acts = new Map<number, { item: string; act: string; col?: string; z: number; seat?: Seat }>();
 let petToys: { x: number; y: number; act: string }[][] = []; // per room: cat towers, beds, balls...
 // Pet reactions, keyed by owner id or `${owner}:${slot}`: all from messages and state changes every client sees.
 const petGreet = new Map<string, number>(), petDone = new Map<string, number>(), patAt = new Map<string, number>();
@@ -1853,7 +1856,7 @@ function render(t: number, dt: number) {
     const o = grid.origins[i];
     room.furniture.forEach((f, idx) => {
       const it = ITEMS[f.item as ItemKey] as (typeof ITEMS)[ItemKey] & { chair?: boolean; top?: boolean };
-      if (!it || (it.chair && occupied.has(tileKey(o.x + f.x, o.y + f.y)))) return;
+      if (!it || (it.chair && !f.rot && occupied.has(tileKey(o.x + f.x, o.y + f.y)))) return; // turned chairs stay drawn: the sitter goes on top
       if (!onScreen(o.x + f.x, o.y + f.y, Math.max(it.w, it.h), Math.max(it.w, it.h))) return;
       const dragged = drag?.moved && m.id === myId && ri === editRoom && drag.index === idx;
       // Drinks, toys and plushes stand on top of whatever table or bed they were put on.
@@ -1889,7 +1892,7 @@ function render(t: number, dt: number) {
       else sprites.push({ y: o.y + f.y + fp.h - 0.5, draw });
     });
     if (ri === 0) m.pets?.forEach((p, slot) => { // pets live in their owner's first room
-      if (!petSpots[i]?.length || p.away) return; // switched off in the You panel
+      if (!petSpots[i]?.length || p.away || !(p.kind in PETS)) return; // switched off in the You panel, or a retired kind (the axolotl)
       const seed = seedOf(m.id, slot);
       pets.push({ m, p, slot, seed, room: i, pos: petPos(seed, now, areas, i, petNear[i], petRoute) });
     });
@@ -2120,7 +2123,7 @@ function render(t: number, dt: number) {
     if (singing) sprites.push({ y: a.y - 0.8, draw: () => drawSingSpotlight(ctx, ax, ay, t, duet) });
     sprites.push({
       y: act ? Math.max(a.y + 0.99, act.z + 0.01) : a.y + 0.99, // on a bed's pillow row: drawn over the bed, not under it
-      draw: () => (act ? drawActing(ctx, m.look, act.act, act.item, ax, ay, t, act.col, seated)
+      draw: () => (act ? drawActing(ctx, m.look, act.act, act.item, ax, ay, t, act.col, seated, act.seat)
         : singing ? drawUsing(ctx, m.look, 'sing', ax, ay, t, duet)
         : a.use && !walking ? drawUsing(ctx, m.look, a.use, ax, ay, t)
         : drawAvatar(ctx, m.look, ax, ay, stepFrame, a.up)),
@@ -2985,6 +2988,7 @@ function panelBody(mine: Member) {
         ${installPrompt ? '<button class="off small-chip" data-act="install">📲 Install app</button>' : ''}
         <a class="hint" href="/privacy.html" target="_blank" rel="noopener">Privacy policy</a></div></div></div>
       ${mine.pets.length ? toggleSec('Pets', `${mine.pets.map((p, slot) => {
+        if (!(p.kind in PETS)) return ''; // a retired kind: kept in its slot so the others keep their numbers, but not shown
         const coats = PETS[p.kind as PetKey]?.coats ?? [];
         const accs = me.petAccs ?? [];
         return `<div class="pet-row"><span class="pet-chip">${petIcon(p.kind, 'chip-icon', p.coat, p.acc)}<input class="pet-name" data-slot="${slot}" maxlength="16" value="${esc(p.name ?? '')}" placeholder="${PETS[p.kind as PetKey]?.name ?? p.kind}" aria-label="Pet name"></span>

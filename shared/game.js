@@ -178,7 +178,7 @@ export const ITEMS = {
   mushrooms: { name: 'Mushroom pot', w: 1, h: 1, price: 14, solid: true, colors: 'pastel', use: 'water', shelf: 'plants' },
   olive: { name: 'Olive tree', w: 1, h: 1, price: 40, solid: true, colors: 'pastel', use: 'water', shelf: 'plants' },
   vase: { name: 'Tall vase', w: 1, h: 1, price: 15, solid: true, colors: 'pastel', use: 'admire', shelf: 'decor' },
-  bust: { name: 'Marble bust', w: 1, h: 1, price: 45, solid: true, use: 'admire', shelf: 'decor' },
+  bust: { name: 'Marble bust', w: 1, h: 1, price: 45, solid: true, colors: 'pastel', looks: ['Laurel', 'Warrior'], use: 'admire', shelf: 'decor' },
   discoBall: { name: 'Disco ball', w: 1, h: 1, price: 70, solid: true, use: 'dance', shelf: 'decor' },
   neonHeart: { name: 'Neon heart', w: 1, h: 1, price: 40, solid: true, colors: 'pastel', use: 'admire', shelf: 'decor' },
   ovalRug: { name: 'Oval rug', w: 3, h: 2, price: 25, solid: false, colors: 'pastel', shelf: 'decor' },
@@ -189,7 +189,7 @@ export const ITEMS = {
   floorCandle: { name: 'Floor candles', w: 1, h: 1, price: 19, solid: true, use: 'admire', shelf: 'decor' },
   bigTeddy: { name: 'Giant teddy', w: 1, h: 1, price: 55, solid: true, colors: 'pastel', use: 'hug', shelf: 'decor' },
   birdcage: { name: 'Birdcage', w: 1, h: 1, price: 40, solid: true, use: 'admire', shelf: 'decor' },
-  sculpture: { name: 'Abstract sculpture', w: 1, h: 1, price: 35, solid: true, colors: 'pastel', use: 'admire', shelf: 'decor' },
+  sculpture: { name: 'Sculpture', w: 1, h: 1, price: 35, solid: true, colors: 'pastel', looks: ['Draped figure', 'Winged Victory', 'Tilted cubes', 'Arch and sphere', 'Infinity loop', 'Twisted ribbon', 'Moon ring'], use: 'admire', shelf: 'decor' },
   standingDesk: { name: 'Standing desk', w: 2, h: 1, price: 75, solid: true, colors: 'wood', table: true, shelf: 'work' },
   draftingTable: { name: 'Drafting table', w: 2, h: 1, price: 55, solid: true, colors: 'wood', table: true, shelf: 'work' },
   filingCabinet: { name: 'Filing cabinet', w: 1, h: 1, price: 25, solid: true, colors: 'pastel', use: 'read', shelf: 'work' },
@@ -539,7 +539,6 @@ export const PETS = {
   cow: { name: 'Cow', price: 900, coats: ['#fff9f1', '#f4bf99'] },
   raccoon: { name: 'Raccoon', price: 880, coats: ['#b6aec0', '#d1b497', '#9d8e8b'] },
   fox: { name: 'Fox', price: 950, coats: ['#f49b56', '#eceef2', '#aaa7b2'] },
-  axolotl: { name: 'Axolotl', price: 1300, coats: ['#f8c0cd', '#adbfed', '#ffd88b', '#c3a9ef'] },
   unicorn: { name: 'Unicorn', price: 1800, coats: ['#fff9f1', '#f4ccd4', '#d7e4f4', '#ecddef'] },
   elephant: { name: 'Baby elephant', price: 1100, coats: ['#dbd9f9', '#c3e4eb', '#dbd9de', '#f9d6de'] },
   dragon: { name: 'Baby dragon', price: 2000, coats: ['#a1d6b2', '#c3a9ef', '#f69b99', '#93bde8'] },
@@ -741,13 +740,36 @@ export const walkable = (k) => k === FLOOR || k === DOOR;
 
 // Turning: rot 0 faces front, 1 and 3 sideways, 2 away. Sideways a piece's width and depth swap.
 // Bed and bed-adjacent furniture can rotate (all beds, nightstands, bedside lamps, etc.).
+// Seats turn too: each has a side view, or (beanbags, stools, the stump) looks the same from every side.
+export const SEATS = new Set([
+  'chair', 'diningChair', 'officeChair', 'gamingChair', 'armchair', 'clubChair', 'rockingChair', 'swingChair', 'saucerChair',
+  'sofa', 'loveseat', 'bench', 'beanbag', 'gamerBeanbag', 'stumpSeat', 'barStool', 'sectional', 'chaise', 'pouf', 'ottoman', 'floorCushion',
+]);
+// Desks and tables turn too, each with a side view; the back of a plain table is its front seen the other way.
+export const TABLES = new Set([
+  'desk', 'workTable', 'pcDesk', 'gamingDesk', 'standingDesk', 'draftingTable', 'craftTable', 'makeupTable', 'diningTable',
+  'coffeeTable', 'consoleTable', 'sideTable', 'puzzleTable', 'counter', 'island', 'foosball', 'airHockey', 'poolTable', 'pingPong',
+]);
+// Storage and the TV stand turn as well. Dressers and wardrobes stand against a wall, so they turn to their sides but
+// never show their back.
+export const STORAGE = new Set([
+  'bookshelf', 'wardrobe', 'dresser', 'mediaConsole', 'toyChest', 'shoeRack', 'loom', 'clothesRack', 'miniFridge', 'fridge', 'stove', 'sink', 'tv',
+]);
+// Everything else that stands on the floor: pieces two tiles wide get side views; one-tile pieces turn front to back.
+export const DECOR = new Set([
+  'lamp', 'globe', 'mirror', 'fireplace', 'aquarium', 'standingFan', 'grandClock', 'radiator', 'whiteboard', 'dressingScreen', 'telescope',
+  'easel', 'speaker', 'recordPlayer', 'piano', 'synth', 'guitar', 'cello', 'drumKit', 'djDeck', 'arcade', 'trampoline', 'ballPit', 'discoBall',
+  'gymBall', 'dumbbells', 'punchingBag', 'exerciseBike', 'treadmill', 'climbingWall', 'medicineBalls', 'plant', 'cactus', 'sunflower', 'palm',
+  'tulips', 'fig', 'bonsai', 'bathtub', 'toilet', 'vanity', 'towelRack',
+]);
+const NO_BACK = new Set(['dresser', 'wardrobe', 'fireplace', 'radiator']);
 const BED_ADJACENT = new Set([
   'bed', 'singleBed', 'bunkBed', 'daybed', 'cloudBed', 'petBed', 'hammock',
   'nightstand', 'bedsideLamp', 'alarmClock', 'blanketLadder',
 ]);
 export const canRotate = (item) => {
   if (!item) return false;
-  if (BED_ADJACENT.has(item)) return true;
+  if (BED_ADJACENT.has(item) || SEATS.has(item) || TABLES.has(item) || STORAGE.has(item) || DECOR.has(item)) return true;
   const it = ITEMS[item];
   if (!it) return false;
   if (it.wall) return false; // a wall piece only faces the room
@@ -757,11 +779,12 @@ export const canRotate = (item) => {
 export const footprint = (f) => { const it = ITEMS[f.item]; return (canRotate(f.item) && f.rot % 2) ? { w: it.h, h: it.w } : { w: it.w, h: it.h }; };
 // Rugs, mats and beds are seen from above, so they turn as a whole picture; upright things show a side or their back.
 export const lying = (it) => (!it?.wall && !it?.solid && !it?.top) || it?.h > it?.w || it?.act === 'sleep' || it?.pet === 'sleep' || (typeof it?.name === 'string' && it.name.toLowerCase().includes('bed'));
-// The next way a piece can face. Square upright things only have a front and a back.
+// The next way a piece can face. Square upright things only have a front and a back, except seats, which have sides.
 export const nextRot = (f) => {
   if (!canRotate(f.item)) return 0;
   const it = ITEMS[f.item], r = f.rot ?? 0;
-  return it.w === it.h && !lying(it) ? (r ? 0 : 2) : (r + 1) % 4;
+  if (NO_BACK.has(f.item)) return ({ 0: 1, 1: 3, 3: 0 })[r] ?? 0; // front, one side, the other side
+  return it.w === it.h && !lying(it) && !SEATS.has(f.item) && !STORAGE.has(f.item) ? (r ? 0 : 2) : (r + 1) % 4;
 };
 
 // Lights you can switch on and off by clicking them in your room. Shared so the server checks the same list the client offers.

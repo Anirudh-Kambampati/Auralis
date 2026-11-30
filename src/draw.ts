@@ -1,5 +1,6 @@
 // All art is original pixel art drawn in code. Coordinates are art pixels; one tile is 16x16.
 import { canRotate, skyProgress, skyColor, tintAlpha, moonPhase, nightBrightness, weatherIntensity } from '../shared/game.js';
+import { SIDE_VIEWS, BACK_VIEWS, LOOK_VIEWS } from './sideViews';
 export const T = 16;
 export const OUT = '#3a2633';
 // A soft contact shadow for art that sits on something else — a wall piece on the wallpaper — so it reads on any
@@ -521,7 +522,9 @@ function avatarRows(look: Look, step: number, up: boolean) {
   const layers = [OUTFIT_OVERLAY[look.outfit ?? ''], backStyle];
   for (const over of layers) {
     if (!over) continue;
-    rows = rows.map((row, y) => (over[y] ? [...row].map((ch, x) => (over[y][x] !== '.' ? over[y][x] : ch)).join('') : row));
+    // Below the chin (row 14 on) a hairstyle only adds hair: skin it carries down there would paint the face over the shirt.
+    const keep = (ch: string, y: number) => ch !== '.' && !(over === backStyle && y >= 14 && (ch === 's' || ch === 'S'));
+    rows = rows.map((row, y) => (over[y] ? [...row].map((ch, x) => (keep(over[y][x], y) ? over[y][x] : ch)).join('') : row));
   }
   // No style may hang hair across the face. A fringe stops at the brow, so below it the face opening (columns 4-11, rows
   // 10-13) is skin: a lock drawn a column too far in can never drop a strand over a cheek, an eye or the mouth.
@@ -717,6 +720,86 @@ const drawSitter = (c: Ctx, look: Look, x: number, y: number, rows = 18, fromTop
   c.drawImage(seatedSprite(look), 0, 0, 16, rows, Math.round(x + 8 - w / 2), Math.round(top), w, h);
 };
 
+// Side-on, built from the character's own two views: the back of the head from behind, the face from the front, then a
+// nose, an ear and the mouth at the front. Below the chin the body is narrower, as it is from the side, with an arm
+// resting on the lap. So every hairstyle, outfit and accessory carries over without drawing each one again.
+const HAIR = 'hHjlL';
+function profileRows(look: Look) {
+  const front = avatarRows(look, 0, false), back = avatarRows(look, 0, true);
+  const rows = front.slice(0, 18).map((f, y) => {
+    const b = back[y];
+    if (y < 14) return [...b.slice(0, 8), ...f.slice(8)];
+    const mid = [...b].map((ch, x) => (HAIR.includes(ch) && x >= 8 ? 't' : ch)).slice(4, 12).map((ch) => (ch === '.' ? 't' : ch));
+    return y === 17 ? [...'....o', ...mid.slice(1, 7), ...'o....'] : [...'...o', ...mid, ...'o...'];
+  });
+  const end = (row: string[]) => row.length - 1 - [...row].reverse().findIndex((ch) => ch !== '.');
+  for (const y of [10, 11, 12, 13]) { const row = rows[y]; for (let x = 9; x < end(row); x++) if (HAIR.includes(row[x])) row[x] = 's'; }
+  const nose = rows[11], n = end(nose);
+  if (n < 15) { nose[n] = 's'; nose[n + 1] = 'o'; }
+  const lip = rows[12], m = end(lip);
+  for (let x = 0; x < lip.length; x++) if (lip[x] === 'm') lip[x] = 's';
+  lip[m - 1] = 'm';
+  if (![...back[14].slice(0, 4)].some((ch) => HAIR.includes(ch))) { // an ear, where short hair leaves room for one
+    for (const y of [10, 11]) if (HAIR.includes(rows[y][7])) rows[y][7] = 'S';
+    if (HAIR.includes(rows[10][6])) rows[10][6] = 'o';
+  }
+  for (const y of [14, 15, 16]) rows[y][9] = 'T';
+  rows[17][9] = 's'; rows[17][10] = 'S';
+  return rows.map((row) => row.join(''));
+}
+const profileSprite = (look: Look) => baked(`prof|${lookKey(look)}`, 16, 18, (g) => paintRows(g, profileRows(look), lookPal(look)));
+const backSeatedSprite = (look: Look) => baked(`sitb|${lookKey(look)}`, 16, 18, (g) => paintRows(g, avatarRows(look, 0, true).slice(0, 18), lookPal(look)));
+
+// Where a sitter goes on each side view, in half pixels of the view: the seat's top, the front of the backrest (their
+// back rests on it), and the part of the piece drawn again in front of them: [first row, left, right, rows?].
+const SIDE_SIT: Record<string, [number, number, number[]?]> = {
+  chair: [8, 12], diningChair: [8, 10], officeChair: [6, 11, [-1, 10, 27, 4]], gamingChair: [6, 12, [0, 12, 27, 4]],
+  armchair: [6, 12, [0, 6, 32, 4]], clubChair: [6, 12, [2, 0, 34]], rockingChair: [5, 10, [-2, 8, 30, 4]], swingChair: [4, 12],
+  saucerChair: [3, 10], sofa: [3, 15, [4, 4, 30]], loveseat: [4, 13, [3, 4, 32]], bench: [9, 8, [0, 4, 30, 4]],
+  'armchair|1': [5, 10, [1, 4, 32]], 'armchair|2': [2, 12, [4, 0, 30]], 'sofa|1': [3, 13, [7, 3, 30]], 'sofa|2': [2, 12, [-7, 4, 30]], sectional: [3, 15, [6, 4, 30]],
+};
+// How high someone sits on each back view (half pixels down from the top of the front row): the backrest hides the rest.
+const BACK_SIT: Record<string, number> = {
+  chair: 8, diningChair: 8, officeChair: 6, gamingChair: 8, armchair: 6, clubChair: 6, rockingChair: 6, swingChair: 4, saucerChair: 2,
+  sofa: 2, loveseat: 4, bench: 8, sectional: 2, chaise: 4, 'armchair|1': 6, 'armchair|2': 2, 'sofa|1': 2, 'sofa|2': 0,
+};
+export type Seat = { rot: number; s: number; x: number; y: number; w: number; h: number; flip: boolean };
+// Sitting on a seat turned sideways or away from us. Returns false when the seat has no such view (it is drawn facing us).
+function drawSeatedTurned(c: Ctx, look: Look, item: string, x: number, y: number, t: number, col: string | undefined, seat: Seat) {
+  const key = viewKey(item, seat.s), k = avatarScale(look);
+  if (seat.rot % 2) {
+    const at = SIDE_SIT[key];
+    if (!at || !SIDE_VIEWS[key]) return false;
+    const [top, back, front] = at, pal = lookPal(look);
+    const fy = seat.y + (seat.w - 1) * T;                              // the front tile of the turned footprint
+    const deep = Math.max(0, Math.round((fy - y) / T));                // further back along a sofa: a little behind the last
+    c.save();
+    if (seat.flip !== (seat.rot === 3)) { c.translate(seat.x * 2 + seat.h * T, 0); c.scale(-1, 1); }
+    const X = seat.x * AV - 3 * deep, sy = fy * AV - 4 * deep + top;   // half pixels from here on
+    const H = (hx: number, hy: number, w: number, h: number, colr: string) => r(c, hx / AV, hy / AV, w / AV, h / AV, colr);
+    // Tiny legs: a short thigh out from the seat, a short shin hanging over its edge, and a round shoe with a shine.
+    const lx = X + back + 16, kx = lx + 8, bx = kx - 1, by = sy + 4, kick = Math.floor(t / 700) % 2;
+    H(lx - 1, sy - 4, kx - lx + 4, 6, OUT); H(lx, sy - 3, kx - lx + 2, 4, pal.p);
+    H(kx - 2, sy - 4, 5, 10 - kick, OUT); H(kx - 1, sy - 3, 3, 8 - kick, pal.p);
+    H(bx - 1, by - kick, 8, 5, OUT); H(bx, by - 1 - kick, 6, 7, OUT);
+    H(bx, by + 1 - kick, 6, 3, pal.d); H(bx + 1, by - kick, 4, 5, pal.d); H(bx + 2, by + 1 - kick, 2, 1, shade(pal.d, 0.35));
+    const w = 16 * k, h = 18 * k, cx = (X + back - 6) / AV + 8, bottom = (sy + 1) / AV;
+    c.drawImage(profileSprite(look), 0, 0, 16, 18, cx - w / 2, bottom - h + (Math.floor(t / 900) % 2) * 0.5, w, h);
+    c.restore();
+    if (front) drawSide(c, item, seat.s, seat.x, seat.y, col, seat.flip !== (seat.rot === 3), seat.w, seat.h, front);
+    return true;
+  }
+  if (seat.rot === 2) {
+    const lift = BACK_SIT[key];
+    if (lift === undefined || !BACK_VIEWS[key]) return false;
+    const w = 16 * k, h = 18 * k, bottom = seat.y + (seat.h - 1) * T + (lift + 1) / AV;
+    c.drawImage(backSeatedSprite(look), 0, 0, 16, 18, x + 8 - w / 2, bottom - h + (Math.floor(t / 900) % 2) * 0.5, w, h);
+    drawBack(c, item, seat.s, seat.x, seat.y, col, seat.flip, seat.w, seat.h, [x - 1, x + T + 1]);
+    return true;
+  }
+  return false;
+}
+
 // Seated in a chair facing us: gentle bob, and sparkles drifting up while studying.
 export function drawSeated(c: Ctx, look: Look, x: number, y: number, t: number, chairCol?: string, kind = 'chair', sparkle = true) {
   const ch = CHAIRS[kind] ?? CHAIRS.chair, col = chairCol ?? ch.col;
@@ -742,7 +825,8 @@ const PANTS = '#5a5080';
 
 // A character using a piece of furniture: x, y = top-left of the furniture tile they are on.
 // The furniture itself is drawn first, except chairs, which wrap around the sitter.
-export function drawActing(c: Ctx, look: Look, act: string, item: string, x: number, y: number, t: number, col?: string, studying = false) {
+export function drawActing(c: Ctx, look: Look, act: string, item: string, x: number, y: number, t: number, col?: string, studying = false, seat?: Seat) {
+  if (act === 'sit' && seat?.rot && canRotate(item) && drawSeatedTurned(c, look, item, x, y, t, col, seat)) return;
   if (CHAIRS[item]) return drawSeated(c, look, x, y, t, col, item, studying);
   const beat = Math.floor(t / 260) % 2;
   if (act === 'sleep') {
@@ -3275,7 +3359,6 @@ const RECIPES: Record<string, [number, string, string]> = {
   mushrooms: [4, '#d9a06a', 'r4,7,2,6,#fff4e6|r10,5,2,8,#fff4e6|o5,6,3,#f48a8a|o11,4,3,#e06a5a|r4,5,1,1,#ffffff|r10,3,1,1,#ffffff|r6,6,1,1,#ffffff|b2,12,12,8,$'],
   olive: [16, '#e8e3dc', 'r7,10,2,16,#9a8a7a|r5,14,2,1,#9a8a7a|o4,6,3,#9ab08a|o12,6,3,#9ab08a|o8,3,4,#a8c098|d6,6,1,#5a5070|d11,4,1,#5a5070|b4,24,8,8,$'],
   vase: [10, '#9db4ee', 'r7,0,1,8,#6cbf7a|r9,2,1,6,#6cbf7a|h8,1,#f48a8a|o10,3,1,#ffd27a|b4,8,8,16,$|r5,10,6,2,$l|r6,7,4,2,$d'],
-  bust: [14, '', 'o8,5,4,#f4f2ee|r6,4,1,1,#c8c0c8|r9,4,1,1,#c8c0c8|b4,9,8,5,#e8e3dc|b3,14,10,16,#d8d0d8|r4,15,8,1,#f4f2ee'],
   discoBall: [16, '', 'r7,0,2,4,#a8a0b8|S8,9,5,#c8c0d0|f5,7,2,2,#ffffff|f10,10,2,2,#ffffff|r7,6,2,2,#f4a6c8|r9,12,2,1,#9db4ee|r7,14,2,14,#5a5070|r4,28,8,3,#5a5070'],
   neonHeart: [12, '#f48a8a', 'b1,0,14,16,#3a3448|r4,4,2,2,$|r10,4,2,2,$|r3,6,10,2,$|r4,8,8,2,$|r6,10,4,2,$|r7,12,2,1,$|r7,16,2,10,#5a5070|r4,26,8,2,#5a5070'],
   ovalRug: [0, '#ffd27a', 'b6,3,36,26,$|b2,7,44,18,$|r7,4,34,24,$|r3,8,42,16,$|r10,8,28,16,$l|h24,14,$'],
@@ -3288,7 +3371,6 @@ const RECIPES: Record<string, [number, string, string]> = {
   // The giant teddy, drawn at a single tile: same ears, muzzle, belly, feet and pink bow, scaled to fit on a shelf.
   plush: [0, '#d9a87a', 'o4,1,1,$|o9,1,1,$|o6,4,3,$|d6,5,1,$l|r5,3,1,1,O|r8,3,1,1,O|r6,5,1,1,O|o6,11,3,$|d6,11,1,$l|r5,8,2,1,#f48a8a|o3,14,1,$|o9,14,1,$'],
   birdcage: [16, '', 'r7,0,2,3,#ffd34d|r3,4,10,1,#ffd34d|r3,4,1,18,#ffd34d|r6,4,1,18,#ffd34d|r9,4,1,18,#ffd34d|r12,4,1,18,#ffd34d|r2,22,12,2,#ffd34d|o8,13,2,#7fb2e8|r10,13,1,1,#f28a3a|r7,24,2,6,#a8a0b8|r4,30,8,2,#a8a0b8'],
-  sculpture: [12, '#b89af0', 'o6,6,4,$|o11,11,3,$l|r7,10,3,6,$d|b4,16,8,4,#e8e3dc|b3,20,10,8,#fffaf3'],
   standingDesk: [10, '#fffaf3', 'b9,0,14,7,#3a3448|r10,1,12,4,#7fb2e8|b0,6,32,5,$|r3,11,3,15,#5a5070|r26,11,3,15,#5a5070|r1,24,30,2,#5a5070'],
   draftingTable: [10, '#d9a06a', 'r4,10,2,16,$D|r26,10,2,16,$D|r4,20,24,2,$D|b1,2,30,10,#fffaf3|r3,4,26,6,#cfe1f7|r6,6,12,1,#7fb2e8|r8,8,8,1,#7fb2e8|r22,3,1,7,#f48a8a'],
   filingCabinet: [10, '#b8b0c0', 'b1,0,14,26,$|r2,8,12,1,$D|r2,17,12,1,$D|r6,4,4,1,O|r6,12,4,1,O|r6,21,4,1,O'],
@@ -3444,6 +3526,14 @@ function recipeDraw(item: string): Draw | undefined {
   };
 }
 for (const [k, [up]] of Object.entries(RECIPES)) OVERHANG[k] ??= up;
+// Pieces drawn from finished pixel art (sideViews.ts): the Greek statues as looks of the sculpture, and the marble bust.
+const lookDraw = (key: string): Draw => (c, x, y, _t, col) => paintView(c, LOOK_VIEWS[key], x, y, col);
+DRAW.sculpture = lookDraw('sculpture|1'); // the first look; the old abstract piece is gone
+ALT.sculpture = [2, 3, 4, 5, 6, 7].map((k) => lookDraw(`sculpture|${k}`));
+DRAW.bust = lookDraw('bust'); // the old bust's drawing is gone
+ALT.bust = [lookDraw('bust|1')]; // the helmeted warrior
+OVERHANG.sculpture = 21; // the tallest look, a statue on its plinth
+OVERHANG.bust = 22; // the warrior's crest
 
 // s = which style of the item (see ITEMS[item].looks); 0 is the original.
 // rot = which way it faces (0 front, 1 and 3 sideways, 2 away); h = its depth; lying = seen from above (rugs, beds).
@@ -3871,19 +3961,26 @@ export function drawFurniture(c: Ctx, item: string, x: number, y: number, t: num
     g.setTransform(AV, 0, 0, AV, pad * AV, pad * AV);
     g.filter = filter;
     furnishing = true;
-    try { paintFurniture(g, draw, item, 0, 0, tt, col, flip, w, h, bare, rot, lying, off); } finally { furnishing = false; }
+    try { paintFurniture(g, draw, item, 0, 0, tt, col, flip, w, h, bare, rot, lying, off, s); } finally { furnishing = false; }
   };
   if (!rot && animates(`${item}|${s}`, size, paint)) {
     c.filter = filter;
     furnishing = true;
-    try { paintFurniture(c, draw, item, x, y, t, col, flip, w, h, bare, rot, lying, off); } finally { furnishing = false; c.filter = 'none'; }
+    try { paintFurniture(c, draw, item, x, y, t, col, flip, w, h, bare, rot, lying, off, s); } finally { furnishing = false; c.filter = 'none'; }
     return;
   }
   const cv = baked(`fu|${item}|${col}|${flip}|${w}|${h}|${s}|${bare}|${rot}|${lying}|${thirsty}|${off}`, size, size, (g) => paint(g, 0));
   c.drawImage(cv, x - pad, y - pad, size / AV, size / AV);
 }
-function paintFurniture(c: Ctx, draw: Draw, item: string, x: number, y: number, t: number, col: string | undefined, flip: boolean, w: number, h: number, bare: number, rot: number, lying: boolean, off: boolean) {
-  if (rot && canRotate(item)) { drawTurned(c, draw, item, x, y, t, col, flip, w, h, bare, rot, lying, off); return; }
+function paintFurniture(c: Ctx, draw: Draw, item: string, x: number, y: number, t: number, col: string | undefined, flip: boolean, w: number, h: number, bare: number, rot: number, lying: boolean, off: boolean, s = 0) {
+  if (rot && canRotate(item)) {
+    if (rot % 2 && !lying && drawSide(c, item, s, x, y, col, flip !== (rot === 3), w, h)) return;
+    if (rot === 2 && !lying && drawBack(c, item, s, x, y, col, flip, w, h)) return;
+    // A plain table looks the same from behind: its front, the other way round (not darkened).
+    if (rot === 2 && !lying && (BACK_MIRRORED.has(item) || BACK_MIRRORED.has(viewKey(item, s)))) { paintFurniture(c, draw, item, x, y, t, col, !flip, w, h, bare, 0, lying, off, s); return; }
+    drawTurned(c, draw, item, x, y, t, col, flip, w, h, bare, rot, lying, off);
+    return;
+  }
   if (!flip) { draw(c, x, y, t, col, bare, off); return; }
   // Turned pieces are mirrored around the middle of their footprint.
   c.save();
@@ -3891,6 +3988,70 @@ function paintFurniture(c: Ctx, draw: Draw, item: string, x: number, y: number, 
   c.scale(-1, 1);
   draw(c, x, y, t, col, bare, off);
   c.restore();
+}
+
+// Seats turned sideways have their own side view (sideViews.ts), drawn facing right and mirrored to face left.
+// Its floor line sits on the front tile of the turned footprint, so a long sofa's length runs back into the room.
+const SIDE_AL = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz';
+type View = { col: string; y: number; pal: (number | number[] | string)[]; rows: string };
+const viewRuns = new Map<View, [number, number, number][][]>(); // per row: [first column, length, palette index]
+function runsOf(v: View) {
+  let rows = viewRuns.get(v);
+  if (!rows) {
+    rows = v.rows.split('|').map((row) => {
+      const runs: [number, number, number][] = [];
+      let at = 0;
+      for (const [, ch, n] of row.matchAll(/([.A-Za-z])(\d*)/g)) {
+        const len = Number(n) || 1;
+        if (ch !== '.') runs.push([at, len, SIDE_AL.indexOf(ch)]);
+        at += len;
+      }
+      return runs;
+    });
+    viewRuns.set(v, rows);
+  }
+  return rows;
+}
+// Paints a view with its left edge at x and its front row of tiles starting at y. clip = [first row, left, right] in
+// half pixels of the view: only that part is painted (the arm of a sofa, drawn again in front of whoever sits in it).
+function paintView(c: Ctx, v: View, x: number, y: number, col: string | undefined, clip?: number[]) {
+  const base = col ?? v.col;
+  const pal = v.pal.map((e) => (typeof e === 'string' ? e : (typeof e === 'number' ? [e] : e).reduce((hex, k) => shade(hex, k), base)));
+  runsOf(v).forEach((runs, j) => {
+    const row = v.y + j;
+    if (clip && (row < clip[0] || (clip[3] !== undefined && row >= clip[0] + clip[3]))) return;
+    for (const [i, n, k] of runs) {
+      const from = clip ? Math.max(i, clip[1]) : i, to = clip ? Math.min(i + n, clip[2]) : i + n;
+      if (to > from) r(c, x + from / AV, y + row / AV, (to - from) / AV, 1 / AV, pal[k]);
+    }
+  });
+}
+const BACK_MIRRORED = new Set(['aquarium', 'dressingScreen', 'piano|1', 'drumKit', 'bathtub', 'trampoline', 'ballPit', 'pouf', 'ottoman', 'floorCushion',
+  'globe', 'lamp', 'plant', 'cactus', 'sunflower', 'palm', 'tulips', 'fig', 'bonsai', 'discoBall', 'gymBall', 'dumbbells', 'punchingBag', 'medicineBalls',
+  'exerciseBike', 'treadmill', 'telescope', 'standingFan', 'toilet', 'vanity', 'towelRack', 'cello', 'guitar', 'recordPlayer', 'beanbag', 'gamerBeanbag',
+  'stumpSeat', 'barStool', 'bookshelf|1', 'shoeRack', 'loom', 'clothesRack', 'bedsideLamp', 'blanketLadder', 'alarmClock', 'workTable', 'craftTable', 'diningTable', 'coffeeTable', 'consoleTable', 'sideTable', 'puzzleTable', 'foosball', 'airHockey', 'poolTable', 'pingPong']);
+const viewKey = (item: string, s: number) => (s ? `${item}|${s}` : item);
+// Seats turned sideways have their own side view, drawn facing right and mirrored to face left. Its floor line sits
+// on the front tile of the turned footprint, so a long sofa's length runs back into the room.
+function drawSide(c: Ctx, item: string, s: number, x: number, y: number, col: string | undefined, mirror: boolean, w: number, h: number, clip?: number[]) {
+  const v = SIDE_VIEWS[viewKey(item, s)];
+  if (!v) return false;
+  c.save();
+  if (mirror) { c.translate(x * 2 + h * T, 0); c.scale(-1, 1); }
+  paintView(c, v, x, y + (w - 1) * T, col, clip);
+  c.restore();
+  return true;
+}
+// Seats turned away from us show the back of the backrest. clipX = [left, right] in room pixels keeps it to one seat.
+function drawBack(c: Ctx, item: string, s: number, x: number, y: number, col: string | undefined, flip: boolean, w: number, h: number, clipX?: [number, number]) {
+  const v = BACK_VIEWS[viewKey(item, s)];
+  if (!v) return false;
+  c.save();
+  if (clipX) { c.beginPath(); c.rect(clipX[0], y - 64, clipX[1] - clipX[0], h * T + 96); c.clip(); }
+  if (flip) { c.translate(x * 2 + w * T, 0); c.scale(-1, 1); }
+  paintView(c, v, x, y + (h - 1) * T, col);
+  c.restore();
+  return true;
 }
 
 let spare: HTMLCanvasElement | undefined;
@@ -3921,7 +4082,7 @@ function drawTurned(c: Ctx, draw: Draw, item: string, x: number, y: number, t: n
       c.translate(x * 2 + fw, 0);
       c.scale(-1, 1);
     }
-    c.drawImage(spare, 0, 0, W, H, x, y - up, W, H);
+    c.drawImage(spare, 0, 0, W * AV, H * AV, x, y - up, W, H); // the whole picture: spare is drawn at the characters' detail
   }
   c.restore();
 }
