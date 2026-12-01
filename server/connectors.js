@@ -483,7 +483,7 @@ const mask = (value) => {
   return s.length <= 42 ? s : `${s.slice(0, 30)}…${s.slice(-6)}`;
 };
 
-export function connectorView(p) {
+export function connectorView(p, now = Date.now()) {
   return Object.entries(p.conn ?? {})
     .filter(([id]) => CONNECTOR_BY_ID[id])
     .map(([id, e]) => ({
@@ -495,7 +495,7 @@ export function connectorView(p) {
       data: e.data ?? null,
       // Today's work and what it has paid, so the row in Settings can say "2 commits · 20/50 coins today".
       // This is the only place the day's ledger is shown: the reward itself still arrives as a toast.
-      today: e.paid?.day === utcDay(Date.now())
+      today: e.paid?.day === utcDay(now)
         ? { units: e.paid.units ?? 0, coins: e.paid.coins ?? 0, minutes: e.paid.minutes ?? 0 }
         : null,
       // A refresh token keeps the scopes it was granted with, so an account linked before play/pause existed

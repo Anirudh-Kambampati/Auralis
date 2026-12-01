@@ -158,7 +158,7 @@ test('github counts the day with the commit search, which does not wait for the 
   assert.equal(r.minutes, 10);
   assert.equal(r.label, 'GitHub');
   // Settings reads the same ledger: five commits, the 50 coins they paid, against the cap.
-  assert.deepEqual(connectorView(p)[0].today, { units: 5, coins: 20, minutes: 10 });
+  assert.deepEqual(connectorView(p, now)[0].today, { units: 5, coins: 20, minutes: 10 });
   assert.ok(seen.some((u) => u.includes('author%3Aoctocat') && u.includes('author-date')));
 });
 
