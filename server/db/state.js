@@ -50,6 +50,88 @@ export class StateError extends Error {
   }
 }
 
+// A state read back from wherever it is kept: anything that is not a known state and provider is refused, never guessed.
+function checkedState(raw, where) {
+  if (!raw || typeof raw !== 'object' || !STATES.includes(raw.state) || !PROVIDERS.has(raw.activeProvider)) {
+    throw new StateError(`${where} is not a valid state`, { corrupt: true });
+  }
+  return { ...initialState(), ...raw };
+}
+// The next state from the current one and a change: checked, stamped and numbered. Shared by both stores.
+function nextState(current, patch, now) {
+  const next = { ...current, ...patch };
+  if (!STATES.includes(next.state)) throw new StateError(`refusing to persist unknown state ${next.state}`);
+  if (!PROVIDERS.has(next.activeProvider)) throw new StateError(`refusing to persist unknown provider ${next.activeProvider}`);
+  next.updatedAt = now();
+  next.generation = (Number(current.generation) || 0) + 1;
+  return next;
+}
+const resolvedPatch = ({ provider, note }) => {
+  if (!PROVIDERS.has(provider)) throw new StateError('provider must be neon or supabase');
+  return {
+    state: provider === 'supabase' ? DB_STATE.ACTIVE_SUPABASE : DB_STATE.PRIMARY_NEON,
+    activeProvider: provider,
+    interrupted: false,
+    pendingApproval: false,
+    lastError: note ? String(note).slice(0, 500) : null,
+  };
+};
+
+/**
+ * The state kept in the backup bucket (S3), for hosts whose disk is wiped on every restart (Render's free plan).
+ * `preload()` reads it once at boot; after that the running process works from its copy, and every change is
+ * written back in order. `flush()` waits for those writes, so a switch is only finished once the bucket has it.
+ * @param {{storage: {get: Function, put: Function, head: Function}, key?: string, now?: () => number, logger?: any}} options
+ */
+export function createBucketStateStore({ storage, key = 'state/failover-state.json', now = Date.now, logger = console }) {
+  let cached = null;
+  let writes = Promise.resolve();
+  let lastWriteError = null;
+
+  async function preload() {
+    // No object yet means this deployment has never switched: it starts on the primary.
+    const exists = await storage.head(key);
+    if (!exists) { cached = initialState(); return { ...cached }; }
+    let raw;
+    try {
+      raw = JSON.parse((await storage.get(key)).toString('utf8'));
+    } catch {
+      throw new StateError(`failover state ${key} in the bucket is unreadable`, { corrupt: true });
+    }
+    cached = checkedState(raw, `failover state ${key} in the bucket`);
+    return { ...cached };
+  }
+
+  function load() {
+    if (!cached) throw new StateError('failover state has not been read from the bucket yet', { corrupt: true });
+    const next = { ...cached };
+    if (TRANSIENT_STATES.has(next.state)) next.interrupted = true;
+    return next;
+  }
+
+  function save(patch) {
+    if (!cached) throw new StateError('failover state has not been read from the bucket yet');
+    const next = nextState(cached, patch, now);
+    cached = next;
+    const body = Buffer.from(`${JSON.stringify(next, null, 2)}\n`);
+    writes = writes.then(() => storage.put(key, body)).then(
+      () => { lastWriteError = null; },
+      (err) => { lastWriteError = err; logger.error?.(`[database] could not save the failover state to the bucket: ${err?.message ?? err}`); },
+    );
+    return { ...next };
+  }
+
+  /** Waits for every change so far to reach the bucket; false when the last write failed. */
+  async function flush() {
+    await writes;
+    return !lastWriteError;
+  }
+
+  const resolveInterrupted = (args) => save(resolvedPatch(args));
+
+  return { load, save, flush, preload, resolveInterrupted, durable: true, file: `bucket:${key}` };
+}
+
 /**
  * @param {{file: string, fsImpl?: typeof fs, now?: () => number}} options
  */
@@ -57,7 +139,9 @@ export function createStateStore({ file, fsImpl = fs, now = Date.now }) {
   let cached = null;
 
   function readFromDisk() {
-    if (!file) throw new StateError('DATABASE_STATE_FILE / BACKUP_STORAGE_PATH is not configured', { corrupt: true });
+    // No file to remember a switch in: the state lives in memory, on the primary. That is safe only because the
+    // manager refuses to switch providers without a file (a restart would forget the switch and boot on stale data).
+    if (!file) return initialState();
     if (!fsImpl.existsSync(file)) return initialState();
     let raw;
     try {
@@ -67,10 +151,7 @@ export function createStateStore({ file, fsImpl = fs, now = Date.now }) {
       // both primary. Fail closed.
       throw new StateError(`failover state file ${file} is unreadable`, { corrupt: true });
     }
-    if (!raw || typeof raw !== 'object' || !STATES.includes(raw.state) || !PROVIDERS.has(raw.activeProvider)) {
-      throw new StateError(`failover state file ${file} is not a valid state`, { corrupt: true });
-    }
-    return { ...initialState(), ...raw };
+    return checkedState(raw, `failover state file ${file}`);
   }
 
   // The file is authoritative across restarts; this is the copy the running process holds.
@@ -84,11 +165,7 @@ export function createStateStore({ file, fsImpl = fs, now = Date.now }) {
 
   function save(patch) {
     const current = cached ?? readFromDisk();
-    const next = { ...current, ...patch };
-    if (!STATES.includes(next.state)) throw new StateError(`refusing to persist unknown state ${next.state}`);
-    if (!PROVIDERS.has(next.activeProvider)) throw new StateError(`refusing to persist unknown provider ${next.activeProvider}`);
-    next.updatedAt = now();
-    next.generation = (Number(current.generation) || 0) + 1;
+    const next = nextState(current, patch, now);
     if (file) {
       fsImpl.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
       const tmp = `${file}.${process.pid}.tmp`;
@@ -121,5 +198,5 @@ export function createStateStore({ file, fsImpl = fs, now = Date.now }) {
     });
   }
 
-  return { load, save, resolveInterrupted, file };
+  return { load, save, resolveInterrupted, file, durable: !!file };
 }

@@ -1,11 +1,12 @@
 import {
-  SHELVES, buildGrid, walkable, canPlace, placeSwaps,roomSize, MAX_ROOMS, ROOM_COST, colorsFor, ITEMS, PETS, PET_ACCS, MAX_PETS, bondLevel, NOTIFY, wantsNotify, EXPAND_COST, ROOM_SIZES,
+  SHELVES, buildGrid, orderSlots, walkable, canPlace, placeSwaps,roomSize, MAX_ROOMS, ROOM_COST, colorsFor, ITEMS, PETS, PET_ACCS, MAX_PETS, bondLevel, NOTIFY, wantsNotify, EXPAND_COST, ROOM_SIZES,
   WALLPAPERS, WALL_PATTERNS, FLOORS, FLOOR_STYLES, SKINS, HAIRS, SHIRTS, STYLES, FACES, OUTFITS, BODIES, SIZES, ACCESSORIES, FOCUS_LENGTHS, isFocusLength, SCAR_ACCS, SCAR_COLOURS,
   WALL_H, WALL, FLOOR, DOOR, BLOCKED, VOID, buddyMultiplier, focusEnd, streakDays, streakBonus, sellPrice, footprint, lying, canRotate, THIRSTY_MS, isPlant, discounted, GIFT_COINS, activeEvents, nextEvent,
   docName, attachLabel, DOC_TYPES, usernameProblem, emailProblem, passwordProblem, LIGHTS, DRINKS, caffeineMinutes,
   CLAW_COST, readyKey, pieceReadyAt, CRAFT, craftedPrice, guestBondLevel,
   styleOf,
 } from '../shared/game.js';
+import { applyPatch } from '../shared/patch.js';
 import { GUIDE_SECTIONS, GUIDE_START, GUIDE_TIPS, tourSteps, unseenTips } from '../shared/guide.js';
 import { CONNECTORS } from '../shared/connectors.js';
 import {
@@ -242,7 +243,7 @@ function connect() {
   sock.onopen = () => {
     if (sock !== ws) return; // a newer connection has taken over
     reconnectAttempts = 0; // Reset on successful connection
-    sock.send(JSON.stringify({ t: 'hello', token })); // a fresh socket introduces itself before anything else
+    sock.send(JSON.stringify({ t: 'hello', token, patches: 1 })); // a fresh socket introduces itself before anything else
   };
   sock.onclose = (e) => {
     if (sock !== ws) return; // replaced: this close says nothing about the socket that is live now
@@ -308,12 +309,24 @@ function mergeRooms(have: Room[] | undefined, next: (Room | { r?: string })[]): 
     : { ...(have?.[i] ?? { wallpaper: WALLPAPERS[0], floor: FLOORS[0], furniture: [] }), r: room.r }));
 }
 
+// The last house snapshot, kept apart from what the game works on: after the first one the server sends only what
+// changed (see shared/patch.js), and we rebuild the full snapshot from it and handle that exactly as before.
+let snapshot: any = null, resyncing = false;
 function onMessage(m: any) {
+  if (m.t === 'patch') {
+    if (resyncing) return; // a whole snapshot is on its way
+    if (!snapshot || m.base !== snapshot.seq) { resyncing = true; snapshot = null; send({ t: 'resync' }); return; }
+    snapshot = applyPatch(snapshot, m.ops);
+    snapshot.seq = m.seq;
+    m = structuredClone(snapshot);
+  }
   if (m.t === 'auth') {
     signOut(false); // token expired or revoked
     return;
   }
   if (m.t === 'state') {
+    snapshot = structuredClone(m);
+    resyncing = false;
     if (!houseCode) { showLoading(false); setTimeout(welcome, 800); }
     myId = m.me.id;
     reconnecting = false; // back: what was written during the gap can go now
@@ -407,7 +420,7 @@ function onMessage(m: any) {
     syncWatch((m.me?.watch ?? m.house.watch ?? null) as Watch, myId, send);
     noteNewDms();
     renderBell();
-    slots = members.flatMap((mem) => mem.rooms.map((room, ri) => ({ m: mem, room, ri })));
+    slots = orderSlots(members.flatMap((mem) => mem.rooms.map((room, ri) => ({ m: mem, room, ri }))), m.house.order ?? []);
     if (editRoom >= (myMember()?.rooms.length ?? 1)) editRoom = 0;
     grid = buildGrid(slots.map((x) => x.room));
     // Someone joined, left or grew their room, so rooms may sit elsewhere in the grid now:
@@ -1290,6 +1303,7 @@ const endPan = (e: PointerEvent) => {
 };
 canvas.addEventListener('pointerup', endPan);
 canvas.addEventListener('pointercancel', endPan);
+
 
 function tapAt(e: PointerEvent) {
   const { tx, ty } = tileAt(e);
@@ -3024,8 +3038,8 @@ function panelBody(mine: Member) {
     : `<p class="hint">This is your home, and its code never changes. Share it: when friends join, their rooms open up into yours to make one big house.</p>
     <div class="code-big">${houseCode}</div>
     <div class="center"><button class="off" data-act="copy">Copy code</button></div>`}
-    <h3>Housemates</h3>
-    <ul class="members">${members.map((m) => `<li><span class="dot${m.online ? ' on' : ''}"></span>${esc(m.name)}${m.id === myId ? ' (you)' : ''}${m.focus ? '<span class="tag">📖 studying</span>' : ''}${m.id !== myId ? `${gifting ? `<button data-act="gift" data-v="${m.id}" title="Send ${esc(m.name)} the ${esc(gifting.kind === 'crafted' ? (ITEMS[me.crafted?.[gifting.index]?.item as ItemKey]?.name ?? 'piece') : ITEMS[gifting.item as ItemKey].name)}">🎁</button>` : `<button class="off small" data-act="gift" data-v="${m.id}" title="Send ${esc(m.name)} ${GIFT_COINS} coins">🎁 ${GIFT_COINS}</button>`}<button class="off small" data-act="noteto" data-v="${m.id}" aria-label="Leave ${esc(m.name)} a note">✉️</button>` : ''}${!away && m.id !== myId ? `<button class="off small" data-act="kick" data-v="${m.id}">Remove</button>` : ''}</li>`).join('')}</ul>
+    <h3>Housemates</h3>${members.length > 1 ? '<p class="hint">Drag ⠿ to reorder: the house lays out its rooms in this order, for everyone.</p>' : ''}
+    <ul class="members" id="memberOrder">${orderedMembers().map((m) => `<li data-id="${m.id}">${members.length > 1 ? '<span class="drag-handle" aria-label="Drag to reorder">⠿</span>' : ''}<span class="dot${m.online ? ' on' : ''}"></span>${esc(m.name)}${m.id === myId ? ' (you)' : ''}${m.focus ? '<span class="tag">📖 studying</span>' : ''}${m.id !== myId ? `${gifting ? `<button data-act="gift" data-v="${m.id}" title="Send ${esc(m.name)} the ${esc(gifting.kind === 'crafted' ? (ITEMS[me.crafted?.[gifting.index]?.item as ItemKey]?.name ?? 'piece') : ITEMS[gifting.item as ItemKey].name)}">🎁</button>` : `<button class="off small" data-act="gift" data-v="${m.id}" title="Send ${esc(m.name)} ${GIFT_COINS} coins">🎁 ${GIFT_COINS}</button>`}<button class="off small" data-act="noteto" data-v="${m.id}" aria-label="Leave ${esc(m.name)} a note">✉️</button>` : ''}${!away && m.id !== myId ? `<button class="off small" data-act="kick" data-v="${m.id}">Remove</button>` : ''}${m.id === myId ? myRoomsOrder() : ''}</li>`).join('')}</ul>
     ${noteTo && members.some((m) => m.id === noteTo) ? `<h3>Note for ${esc(members.find((m) => m.id === noteTo)!.name)}'s desk</h3>
     <div class="row"><input id="noteText" maxlength="140" placeholder="Good luck on the exam!"><button data-act="sendnote">Leave note</button></div>` : ''}
     <h3>Join a friend</h3>
@@ -3037,7 +3051,63 @@ function panelBody(mine: Member) {
     ${me.banned?.length ? `<ul class="members">${me.banned.map((b) => `<li><span class="who">${esc(b.name)}</span><button class="off small" data-act="unban" data-v="${b.id}">Allow back</button></li>`).join('')}</ul>` : '<p class="hint">Nobody. People you remove show up here, so you can let them back in.</p>'}`;
 }
 
+// Housemates in the order the house lays out their rooms (by where each one's first room sits).
+// My own rooms, when I have more than one: dragged into order within my block of the house.
+const myRoomsOrder = () => {
+  const mine = slots.filter((x) => x.m.id === myId);
+  if (mine.length < 2) return '';
+  return `<ul class="rooms-order" data-kind="rooms">${mine.map((x) => {
+    const { w, h } = roomSize(x.room);
+    return `<li data-key="${myId}:${x.ri}"><span class="drag-handle" aria-label="Drag to reorder">⠿</span>Room ${x.ri + 1} <small class="hint">${w}×${h}</small></li>`;
+  }).join('')}</ul>`;
+};
+const orderedMembers = () => [...members].sort((a, b) => slotOf(a.id) - slotOf(b.id));
+// Dragging a housemate's row by its handle: the row moves through the list as the pointer does, and letting go sends
+// the new order. Each member's rooms stay together, in the order they already had.
+let memberDrag: { id: number; li: HTMLElement } | null = null;
+panel.addEventListener('pointerdown', (e) => {
+  const handle = (e.target as HTMLElement).closest('.drag-handle');
+  const li = handle?.closest('li') as HTMLElement | null;
+  if (!li) return;
+  e.preventDefault();
+  memberDrag = { id: e.pointerId, li };
+  li.classList.add('dragging');
+  (handle as HTMLElement).setPointerCapture(e.pointerId);
+});
+panel.addEventListener('pointermove', (e) => {
+  if (!memberDrag || e.pointerId !== memberDrag.id) return;
+  const { li } = memberDrag, list = li.parentElement!;
+  for (const other of Array.from(list.children) as HTMLElement[]) {
+    if (other === li) continue;
+    const r = other.getBoundingClientRect();
+    if (e.clientY < r.top || e.clientY > r.bottom) continue;
+    list.insertBefore(li, e.clientY < r.top + r.height / 2 ? other : other.nextSibling);
+    break;
+  }
+});
+const endMemberDrag = (e: PointerEvent) => {
+  if (!memberDrag || e.pointerId !== memberDrag.id) return;
+  const { li } = memberDrag;
+  memberDrag = null;
+  li.classList.remove('dragging');
+  const list = li.parentElement!, keyOf = (x: (typeof slots)[number]) => `${x.m.id}:${x.ri}`;
+  let keys: string[];
+  if (list.dataset.kind === 'rooms') { // my rooms in their new order, in the place my block already had
+    const mine = Array.from(list.children, (x) => (x as HTMLElement).dataset.key!);
+    let k = 0;
+    keys = slots.map((x) => (x.m.id === myId ? mine[k++] : keyOf(x)));
+  } else {
+    const ids = Array.from(list.children, (x) => (x as HTMLElement).dataset.id!);
+    keys = ids.flatMap((id) => slots.filter((x) => x.m.id === id).map(keyOf));
+  }
+  if (keys.join() !== slots.map(keyOf).join()) send({ t: 'arrange', order: keys });
+  else renderPanel();
+};
+panel.addEventListener('pointerup', endMemberDrag);
+panel.addEventListener('pointercancel', endMemberDrag);
+
 function renderPanel() {
+  if (memberDrag) return; // a row is mid-drag: rebuilding the list would drop it
   chromeDirty();
   const mine = myMember();
   if (!openPanel || isSide(openPanel) || !mine) { panel.hidden = true; return; }

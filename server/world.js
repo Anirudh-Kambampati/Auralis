@@ -30,6 +30,16 @@ function renaps(db, p, owner, r, at) {
 const slotAfter = (index, gone) => (gone.includes(index) ? null : index - gone.filter((i) => i < index).length);
 
 export const world = {
+  // Rearranging the house: any member may reorder the rooms, for everyone. Only keys of rooms that exist are kept.
+  async arrange(ctx) {
+    const { db, p, m } = ctx;
+    const h = db.houses[p.house];
+    if (!h || !Array.isArray(m.order) || m.order.length > 64) return;
+    const keys = new Set(h.members.flatMap((id) => (db.players[id]?.rooms ?? []).map((_, ri) => `${id}:${ri}`)));
+    h.order = [...new Set(m.order.filter((k) => typeof k === 'string' && keys.has(k)))];
+    return true;
+  },
+
   async buy(ctx) {
     const { has, ITEMS, m, discounted, p } = ctx;
     {

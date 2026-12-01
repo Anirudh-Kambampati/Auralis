@@ -7,7 +7,7 @@ import { loadConfig, validateConfig, redactedConfig, ConfigError } from './confi
 import { createStorage } from './storage.js';
 import { createDumper } from './dump.js';
 import { createBackupService } from './backup.js';
-import { createStateStore } from './state.js';
+import { createStateStore, createBucketStateStore } from './state.js';
 import { createInspector } from './verify.js';
 import { createFailoverManager, stateFilePath } from './manager.js';
 import { createHealthMonitor } from './monitor.js';
@@ -79,7 +79,12 @@ export async function createDbRuntime({
     logger,
   });
 
-  const stateStore = createStateStore({ file: stateFilePath(config), now });
+  // Where the note of which database is in charge lives. A configured file wins; otherwise, with backups going to S3,
+  // the note goes in the same bucket, because a host like Render's free plan wipes its disk on every restart.
+  const stateFile = stateFilePath(config);
+  const stateStore = !stateFile && storage.kind === 's3'
+    ? createBucketStateStore({ storage, now, logger })
+    : createStateStore({ file: stateFile, now });
   const inspector = createInspector({ logger });
 
   const manager = createFailoverManager({
