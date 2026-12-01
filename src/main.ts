@@ -6,6 +6,7 @@ import {
   CLAW_COST, readyKey, pieceReadyAt, CRAFT, craftedPrice, guestBondLevel,
   styleOf,
 } from '../shared/game.js';
+import { applyPatch } from '../shared/patch.js';
 import { GUIDE_SECTIONS, GUIDE_START, GUIDE_TIPS, tourSteps, unseenTips } from '../shared/guide.js';
 import { CONNECTORS } from '../shared/connectors.js';
 import {
@@ -242,7 +243,7 @@ function connect() {
   sock.onopen = () => {
     if (sock !== ws) return; // a newer connection has taken over
     reconnectAttempts = 0; // Reset on successful connection
-    sock.send(JSON.stringify({ t: 'hello', token })); // a fresh socket introduces itself before anything else
+    sock.send(JSON.stringify({ t: 'hello', token, patches: 1 })); // a fresh socket introduces itself before anything else
   };
   sock.onclose = (e) => {
     if (sock !== ws) return; // replaced: this close says nothing about the socket that is live now
@@ -308,12 +309,24 @@ function mergeRooms(have: Room[] | undefined, next: (Room | { r?: string })[]): 
     : { ...(have?.[i] ?? { wallpaper: WALLPAPERS[0], floor: FLOORS[0], furniture: [] }), r: room.r }));
 }
 
+// The last house snapshot, kept apart from what the game works on: after the first one the server sends only what
+// changed (see shared/patch.js), and we rebuild the full snapshot from it and handle that exactly as before.
+let snapshot: any = null, resyncing = false;
 function onMessage(m: any) {
+  if (m.t === 'patch') {
+    if (resyncing) return; // a whole snapshot is on its way
+    if (!snapshot || m.base !== snapshot.seq) { resyncing = true; snapshot = null; send({ t: 'resync' }); return; }
+    snapshot = applyPatch(snapshot, m.ops);
+    snapshot.seq = m.seq;
+    m = structuredClone(snapshot);
+  }
   if (m.t === 'auth') {
     signOut(false); // token expired or revoked
     return;
   }
   if (m.t === 'state') {
+    snapshot = structuredClone(m);
+    resyncing = false;
     if (!houseCode) { showLoading(false); setTimeout(welcome, 800); }
     myId = m.me.id;
     reconnecting = false; // back: what was written during the gap can go now

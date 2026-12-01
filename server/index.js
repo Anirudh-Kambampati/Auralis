@@ -29,6 +29,7 @@ import {
   CRAFT, CRAFT_COOLDOWN_MS, craftColour, craftItem, craftedPrice, craftedProblem,
 } from '../shared/game.js';
 import { parseVideo } from '../shared/watch.js';
+import { diff } from '../shared/patch.js';
 import { CHAT_KEY, DOC_TYPES, safeDocName, attachLabel, docName, usernameProblem, emailProblem, passwordProblem } from '../shared/game.js';
 // The two scars are the only accessories kept to a wound palette: black, dark red, or one of the skin tones.
 const SCAR_KEYS = new Set(SCAR_ACCS.map((a) => `acc:${a}`));
@@ -770,9 +771,31 @@ const dmView = (p) => dmViewInCache(p, store, refreshThread);
 const groupsView = (p) => groupsViewInCache(p, store, refreshThread);
 
 function send(ws, msg) {
+  sendRaw(ws, JSON.stringify(msg));
+}
+function sendRaw(ws, json) {
   if (ws?.readyState !== 1) return;
   if (ws.bufferedAmount > MAX_BUFFERED) { ws.terminate(); return; }
-  ws.send(JSON.stringify(msg));
+  ws.send(json);
+}
+// Each player's last house snapshot on this socket, so the next one can go out as only what changed (see
+// shared/patch.js). The client rebuilds the full snapshot from it, so it handles exactly what it would have
+// been sent. A new socket, a client that cannot apply patches, or a patch no smaller than the snapshot gets the
+// whole snapshot; a client that lost track asks for `resync` and gets the whole one again.
+const lastSnapshot = new Map(); // playerId -> { ws, seq, state }
+function sendSnapshot(id, ws, msg) {
+  if (ws?.readyState !== 1) return;
+  if (!ws.patches) { send(ws, msg); return; }
+  const state = JSON.parse(JSON.stringify(msg)); // exactly what goes over the wire: undefined keys dropped
+  const prev = lastSnapshot.get(id);
+  const seq = prev?.ws === ws ? prev.seq + 1 : 1;
+  let json = JSON.stringify({ ...state, seq });
+  if (prev?.ws === ws) {
+    const patch = JSON.stringify({ t: 'patch', base: prev.seq, seq, ops: diff(prev.state, state) });
+    if (patch.length < json.length) json = patch;
+  }
+  lastSnapshot.set(id, { ws, seq, state });
+  sendRaw(ws, json);
 }
 
 // Only a timed event is ever shared: an untimed one stays on the device that wrote it, so the state
@@ -801,7 +824,7 @@ function broadcastHouseNow(code, full = false, only = null) {
     const dmw = houseDmWatch(p);
     const gw = houseGroupWatch(p);
     const privateWatch = gw ? groupWatchPayload(gw[0], gw[1]) : dmw ? dmWatchPayload(dmw[0], dmw[1], id) : null;
-    send(ws, { t: 'state', house: { ...house, events: timedEvents(house.events), ...(f && { chat: tail(thread) }), members: h.members.map((mid) => { const q = db.players[mid]; return { ...publicPlayer(q, id), rooms: roomsFor(id, q, code) }; }), todos: todoView(h, id) }, me: { id: p.id, home: p.home, ...houseLists(p), coins: p.coins, discount: !!p.discount, notes: p.notes ?? [], sentNotes: p.sentNotes ?? [], scratch: p.scratch ?? [], inbox: p.inbox ?? [], inboxSeen: p.inboxSeen ?? 0, tipsSeen: p.tipsSeen ?? [], events: timedEvents(p.events), connectors: connectorView(p), spotifyOk: spotifyAllowed(p), inventory: p.inventory, crafted: p.crafted ?? [], ready: p.ready ?? {}, petAccs: p.petAccs ?? [], ...(sentSessions.get(id) !== mySessions(p).length && { sessions: mySessions(p) }), subjects: p.subjects ?? [], hiddenSubjects: p.hiddenSubjects ?? [], todos: p.todos ?? [], dm: f ? dmView(p) : undefined, groups: f ? groupsView(p) : groupsMeta(p), friends: friendList(p), notify: p.notify ?? {}, mutedThreads: mutedView(p), threadSeen: seenView(p), chatThemes: p.chatThemes ?? {}, pushKey: pushOn ? PUSH_KEY : undefined, watch: privateWatch } });
+    sendSnapshot(id, ws, { t: 'state', house: { ...house, events: timedEvents(house.events), ...(f && { chat: tail(thread) }), members: h.members.map((mid) => { const q = db.players[mid]; return { ...publicPlayer(q, id), rooms: roomsFor(id, q, code) }; }), todos: todoView(h, id) }, me: { id: p.id, home: p.home, ...houseLists(p), coins: p.coins, discount: !!p.discount, notes: p.notes ?? [], sentNotes: p.sentNotes ?? [], scratch: p.scratch ?? [], inbox: p.inbox ?? [], inboxSeen: p.inboxSeen ?? 0, tipsSeen: p.tipsSeen ?? [], events: timedEvents(p.events), connectors: connectorView(p), spotifyOk: spotifyAllowed(p), inventory: p.inventory, crafted: p.crafted ?? [], ready: p.ready ?? {}, petAccs: p.petAccs ?? [], ...(sentSessions.get(id) !== mySessions(p).length && { sessions: mySessions(p) }), subjects: p.subjects ?? [], hiddenSubjects: p.hiddenSubjects ?? [], todos: p.todos ?? [], dm: f ? dmView(p) : undefined, groups: f ? groupsView(p) : groupsMeta(p), friends: friendList(p), notify: p.notify ?? {}, mutedThreads: mutedView(p), threadSeen: seenView(p), chatThemes: p.chatThemes ?? {}, pushKey: pushOn ? PUSH_KEY : undefined, watch: privateWatch } });
     sentSessions.set(id, mySessions(p).length);
   }
 }
@@ -1183,6 +1206,7 @@ async function api(req, res, route) {
       sockets.get(id)?.close(1000, 'account deleted');
       sockets.delete(id);
       sessionCache.delete(id);
+      lastSnapshot.delete(id);
       delete db.players[id];
       save();
     }
@@ -1498,6 +1522,8 @@ wss.on('connection', (ws) => {
       // the two keep kicking each other. The client stops on 4001 and asks for a reload.
       sockets.get(p.id)?.close(4001, 'another tab');
       sockets.set(p.id, ws);
+      ws.patches = m.patches === 1; // this client can rebuild snapshots from patches
+      lastSnapshot.delete(p.id);
       sentSessions.delete(p.id); // a new connection gets the full history once
       save();
       // A new socket holds nothing yet: send every room, not the revisions the last socket was told. Doing this
@@ -1509,6 +1535,7 @@ wss.on('connection', (ws) => {
       delete p.missed;
       return;
     }
+    if (m.t === 'resync') { lastSnapshot.delete(p.id); sendState(p.id, true); return; } // the client lost track of its snapshot
     void handle(p, m).catch((err) => console.error('message handler failed', err));
   };
   ws.on('close', () => {
@@ -1516,6 +1543,7 @@ wss.on('connection', (ws) => {
       if (p && sockets.get(p.id) === ws) {
         sockets.delete(p.id);
         sessionCache.delete(p.id);
+        lastSnapshot.delete(p.id);
         lastHouseState.delete(p.id); // a reconnect starts with a full state again
         forgetRooms(p.id); // ...including every room, not the revisions this socket was told
         broadcastHouse(p.house);
