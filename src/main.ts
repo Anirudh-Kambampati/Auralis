@@ -4,6 +4,7 @@ import {
   WALL_H, WALL, FLOOR, DOOR, BLOCKED, VOID, buddyMultiplier, focusEnd, streakDays, streakBonus, sellPrice, footprint, lying, canRotate, THIRSTY_MS, isPlant, discounted, GIFT_COINS, activeEvents, nextEvent,
   docName, attachLabel, DOC_TYPES, usernameProblem, emailProblem, passwordProblem, LIGHTS, DRINKS, caffeineMinutes,
   CLAW_COST, readyKey, pieceReadyAt, CRAFT, craftedPrice, guestBondLevel,
+  styleOf,
 } from '../shared/game.js';
 import { GUIDE_SECTIONS, GUIDE_START, GUIDE_TIPS, tourSteps, unseenTips } from '../shared/guide.js';
 import { CONNECTORS } from '../shared/connectors.js';
@@ -462,9 +463,9 @@ function onMessage(m: any) {
         // Beds: only the pillow row is a place to lie down, so sleepers are on the bed, head on the pillow.
         const rows = it.act === 'sleep' && !f.rot ? 1 : d.h;
         // A turned seat remembers how it faces, so whoever sits in it is drawn side-on or from behind to match.
-        const seat = f.rot ? { rot: f.rot, s: f.s ?? 0, x: (o.x + f.x) * T, y: (o.y + f.y) * T, w: it.w, h: it.h, flip: !!f.flip } : undefined;
+        const seat = f.rot || f.item === 'bunkBed' ? { rot: f.rot ?? 0, s: f.s ?? 0, x: (o.x + f.x) * T, y: (o.y + f.y) * T, w: it.w, h: it.h, flip: !!f.flip } : undefined;
         if (it.act) for (let y = 0; y < rows; y++) for (let x = 0; x < d.w; x++) acts.set(tileKey(o.x + f.x + x, o.y + f.y + y), { item: f.item, act: it.act, col: furnColor(f), z: o.y + f.y + d.h - 0.5, seat });
-        if (it.pet) toys.push({ x: o.x + f.x, y: o.y + f.y, act: it.pet });
+        if (it.pet) toys.push({ x: o.x + f.x, y: o.y + f.y, act: it.pet, item: f.item });
       }
       return toys;
     });
@@ -722,7 +723,7 @@ const furnColor = (f: Furniture) => f.col || (f.v === undefined ? undefined : co
 // Tiles of furniture a character can use (chairs, sofas, gym balls, treadmills...) and what they do there.
 // Tiles you can use by standing on them; z = where that piece sorts when drawn, so whoever uses it is drawn on top.
 let acts = new Map<number, { item: string; act: string; col?: string; z: number; seat?: Seat }>();
-let petToys: { x: number; y: number; act: string }[][] = []; // per room: cat towers, beds, balls...
+let petToys: { x: number; y: number; act: string; item?: string }[][] = []; // per room: cat towers, beds, balls...
 // Pet reactions, keyed by owner id or `${owner}:${slot}`: all from messages and state changes every client sees.
 const petGreet = new Map<string, number>(), petDone = new Map<string, number>(), patAt = new Map<string, number>();
 const fetches = new Map<string, { x: number; y: number; by: string; at: number }>();
@@ -855,7 +856,7 @@ function startBreak(ms: number, text: string) {
   }, ms);
 }
 
-const TVS = new Set(['tv', 'retroTV', 'mediaConsole']);
+const TVS = new Set(['tv', 'retroTV', 'mediaConsole', 'projectorScreen']); // click to watch together
 // Furniture a pet can be put to sleep on, read from the catalog itself (`pet: 'sleep'`), so the click target and
 // the server's `pet_sofa` check can never drift apart. The cat tower is a perch, not a bed.
 const PET_SLEEP_FURNITURE = new Set(Object.keys(ITEMS).filter((k) => (ITEMS[k as ItemKey] as { pet?: string }).pet === 'sleep'));
@@ -2030,6 +2031,11 @@ function render(t: number, dt: number) {
   for (const { m, p, slot, seed, pos, goal, act, run } of pets) {
     const key = `${m.id}:${slot}`, fx = petFx.get(key);
     let { x: px, y: py, moving, left, act: pact } = pos;
+    // At a hamster wheel a hamster gets in and runs; at a sandbox any pet digs. Both stay on the toy instead of circling it.
+    const toyAt = (pos as { toy?: string; at?: { x: number; y: number } }).at, toy = (pos as { toy?: string }).toy;
+    if (!goal && pact === 'chase' && toyAt && ((toy === 'hamsterWheel' && p.kind === 'hamster') || toy === 'sandbox')) {
+      px = toyAt.x; py = toyAt.y; moving = false; left = false; pact = toy === 'sandbox' ? 'dig' : 'wheel';
+    }
     if (goal || fx) {
       const cur = fx ?? { x: px, y: py, left };
       let tx = goal?.x ?? px, ty = goal?.y ?? py;
@@ -2493,7 +2499,7 @@ let tourAt = 0;
 function maybeShowHouseItemsTour() {
   const MUSIC_USES = new Set(['music', 'dance', 'dj', 'drum', 'strum']);
   const SING_USE = 'sing';
-  const WATCH_ITEMS = new Set(['tv', 'retroTV', 'mediaConsole']);
+  const WATCH_ITEMS = new Set(['tv', 'retroTV', 'mediaConsole', 'projectorScreen']);
   const rows: TourRow[] = [];
   const forceOnce = !localStorage.getItem('auralis.houseItemsTour.once.v3');
   const seen = new Set(forceOnce ? [] : seenTips());
@@ -2622,6 +2628,9 @@ function icon(item: string, cls = 'icon', style = 0, col?: string) {
   const key = `${item}|${style}|${col ?? ''}`;
   if (!icons.has(key)) {
     const it = ITEMS[item as ItemKey];
+    // A styled item (style s of a piece, sold on its own) is drawn as that piece in that style.
+    const [base, s] = styleOf(item);
+    if (s) { item = base; style = s; }
     const c = document.createElement('canvas');
     const top = OVERHANG[item] ?? 0;
     c.width = it.w * T * AV; c.height = (it.h * T + top) * AV;
@@ -2774,9 +2783,8 @@ function shopBody(mine: Member) {
     const items = tab.id === 'seasonal' ? [...new Set([...activeEvents().flatMap((e) => e.items as ItemKey[]), ...tab.items])] : tab.items;
     shelf = items.map((k) => {
       const it = ITEMS[k];
-      const looks = (it as { looks?: string[] }).looks;
       const price = discounted(it.price, me.discount);
-      return `<div class="card"><b>${it.name}</b>${icon(k)}${looks ? `<small class="hint">${looks.length} styles</small>` : ''}<button data-act="buy" data-v="${k}" ${me.coins < price ? 'disabled' : ''}>${coin()} ${price !== it.price ? `<s>${it.price}</s> ` : ''}${price}</button></div>`;
+      return `<div class="card"><b>${it.name}</b>${icon(k)}<button data-act="buy" data-v="${k}" ${me.coins < price ? 'disabled' : ''}>${coin()} ${price !== it.price ? `<s>${it.price}</s> ` : ''}${price}</button></div>`;
     }).join('');
   } else if (tab.id === 'petacc') {
     const owned = me.petAccs ?? [];
@@ -2829,7 +2837,7 @@ function decorateBody(mine: Member) {
   const sel = moving !== null ? myRoom()!.furniture[moving] : null;
   if (!sel) moving = null;
   const palette = sel ? colorsFor(sel.item) : [];
-  const looks: string[] = sel ? (ITEMS[sel.item as ItemKey] as { looks?: string[] }).looks ?? [] : [];
+  const looks: string[] = []; // styles are their own items in the shop now, so a placed piece keeps its style
   const canRot = sel ? canRotate(sel.item) : false;
   const selBar = sel ? `<div class="selected">${icon(sel.item)}<b>${ITEMS[sel.item as ItemKey].name}</b>
       ${canRot ? '<button class="off" data-act="rotate" title="Turn it: side, back, other side, front">⟳ Rotate</button>' : ''}
@@ -3419,7 +3427,7 @@ const CRAFT_LABELS: Record<string, string> = {
   craftTable: 'Make a craft',
   sewingTable: 'Sew a plush',
 };
-const ACT_LABELS: Record<string, string> = { sit: 'Sit', sleep: 'Nap (5-min break)', bounce: 'Bounce', lift: 'Work out', pullup: 'Pull-ups', run: 'Run', punch: 'Box', bike: 'Ride', stretch: 'Stretch' };
+const ACT_LABELS: Record<string, string> = { sit: 'Sit', sleep: 'Nap (5-min break)', bounce: 'Bounce', lift: 'Work out', pullup: 'Pull-ups', run: 'Run', punch: 'Box', bike: 'Ride', stretch: 'Stretch', band: 'Work out' };
 const USE_LABELS: Record<string, string> = {
   water: 'Water', read: 'Study here', snack: 'Snack (2-min break)', tea: 'Tea (2-min break)', primp: 'Change your look', dress: 'Change your look',
   stargaze: 'Stargaze', feed: 'Feed the pets', sing: 'Sing', music: 'Play music', strum: 'Play guitar', drum: 'Drum', dj: 'DJ', warm: 'Warm up', wind: 'Wind it up',

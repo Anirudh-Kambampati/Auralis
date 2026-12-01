@@ -7,7 +7,7 @@
 //
 // server/handlers.test.js checks that list against every method and against index.js.
 
-import { MAX_NOTES } from '../shared/game.js';
+import { MAX_NOTES, styleOf, styledItem } from '../shared/game.js';
 
 export const ctxKeys = ["CLAW_COOLDOWN_MS","CLAW_COST","CRAFT","CRAFT_COOLDOWN_MS","DRINKS","EXPAND_COST","FLOORS","FLOOR_STYLES","GIFT_COINS","GUEST_BOND_STEP","ITEMS","LIGHTS","MAX_PETS","MAX_ROOMS","PETS","PET_ACCS","ROOM_COST","WALLPAPERS","WALL_PATTERNS","addGuestBond","guestBond","broadcastHouse","canPlace","canRotate","cheerCount","clawPrize","cleanText","colorsFor","craftColour","craftItem","craftedPrice","db","discounted","has","inbox","isPlant","lastCheer","lastInvite","m","newId","newRoom","nextRot","p","petLine","petWord","pick","pieceReadyAt","placeSwaps","readyKey","room","save","sellPrice","send","setPieceReady","sockets"];
 
@@ -104,13 +104,14 @@ export const world = {
             return true;
           }
           if (!(p.inventory[m.item] > 0)) return;
-          const out = placeSwaps(room, m.item, m.x, m.y);
+          const [base, style] = styleOf(m.item);
+          const out = placeSwaps(room, base, m.x, m.y);
           if (!out) return;
           p.inventory[m.item]--;
-          for (const f of room.furniture.filter((_, i) => out.includes(i))) p.inventory[f.item] = (p.inventory[f.item] ?? 0) + 1;
+          for (const f of room.furniture.filter((_, i) => out.includes(i))) p.inventory[styledItem(f.item, f.s)] = (p.inventory[styledItem(f.item, f.s)] ?? 0) + 1;
           room.furniture = room.furniture.filter((_, i) => !out.includes(i));
           renaps(db, p, p.id, m.r ?? 0, (i) => slotAfter(i, out));
-          room.furniture.push({ item: m.item, x: m.x, y: m.y, ...(isPlant(m.item) ? { wateredAt: Date.now() } : {}) });
+          room.furniture.push({ item: base, x: m.x, y: m.y, ...(style ? { s: style } : {}), ...(isPlant(base) ? { wateredAt: Date.now() } : {}) });
           return true;
         }
   },
@@ -134,7 +135,7 @@ export const world = {
           if (!f) return;
           room.furniture.splice(m.index, 1);
           renaps(db, p, p.id, m.r ?? 0, (i) => slotAfter(i, [m.index]));
-          p.inventory[f.item] = (p.inventory[f.item] ?? 0) + 1;
+          p.inventory[styledItem(f.item, f.s)] = (p.inventory[styledItem(f.item, f.s)] ?? 0) + 1;
           return true;
         }
   },
@@ -501,7 +502,8 @@ export const world = {
     const { room, m, has, ITEMS } = ctx;
     {
           const f = room.furniture[m.index];
-          if (!f || !has(ITEMS, f.item) || !Number.isInteger(m.s) || m.s < 0 || m.s >= (ITEMS[f.item].looks?.length ?? 1)) return;
+          if (!f || !has(ITEMS, f.item) || f.s || !Number.isInteger(m.s)) return; // styles are bought as their own items now
+          return;
           f.s = m.s;
           return true;
         }
@@ -535,7 +537,7 @@ export const world = {
           const r = m.r;
           if (!Number.isInteger(r) || r < 1 || r >= p.rooms.length) return;
           const [room] = p.rooms.splice(r, 1);
-          for (const f of room.furniture) p.inventory[f.item] = (p.inventory[f.item] ?? 0) + 1;
+          for (const f of room.furniture) p.inventory[styledItem(f.item, f.s)] = (p.inventory[styledItem(f.item, f.s)] ?? 0) + 1;
           p.coins += ROOM_COST[r] ?? 0;
           // A pet napping in the sold room gets up — anyone's pet, since a guest's may be asleep on my bed —
           // and one in a later room of mine follows its room's new index.

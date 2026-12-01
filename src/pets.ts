@@ -8,7 +8,8 @@ import { shade, OUT } from './draw';
 // body: the char a sprite draws its coat in when it isn't 'a' (the hedgehog's spines are all 'b').
 // acc: where hats, bows and glasses go, as a shift from the 12x10 face they were drawn for (side-on heads sit to the right).
 // frames: other poses for parts that move (the elephant's trunk), same size as rows.
-type Sprite = { rows: string[]; pal: Record<string, string>; b?: number; acc?: [number, number]; body?: string; frames?: Record<string, string[]> };
+// hd: drawn at double detail (32x24), shown at the usual 16x12 like the characters' half-pixel art.
+type Sprite = { rows: string[]; pal: Record<string, string>; b?: number; acc?: [number, number]; body?: string; frames?: Record<string, string[]>; hd?: boolean };
 const EYES = { i: '#ffffff', e: '#3a2633', p: '#f7a0b0', n: '#e86a8a', m: '#c8606a' };
 const SPRITES: Record<string, Sprite> = {
   hamster: {
@@ -51,11 +52,6 @@ const SPRITES: Record<string, Sprite> = {
       '.oa.oooobawwwwo.', '..oaaaaaaawwwo..', '..oaaaaaawwwwo..', '..owwaaaawwwwo..', '..ow.ow..ow.ow..', '..oo.oo..oo.oo..'],
     pal: { w: '#fff4ea' }, b: -0.2, acc: [4, 1],
   },
-  capybara: {
-    rows: ['................', '................', '...........oo...', '.....ooooooaaoo.', '...ooaaaaaaaaaao', '..oaaaaaaaaaeaao',
-      '..oaaaaaaaaaaaao', '..oaaaaaaaaaapno', '..oaaaaaaaaaaaao', '..obbbbbbbbbbbo.', '...oa.oa...oa.oa', '...oo.oo...oo.oo'],
-    pal: {}, acc: [4, 2],
-  },
   owl: {
     rows: ['................', '......o.....o...', '......oaooooao..', '.....oaaaaaaaao.', '.....owwaaaawwo.', '.....oweaayaewo.',
       '.....owwaaaawwo.', '....obaawwwwaabo', '....obbawwwwabbo', '.....obawwwwabo.', '......oooooooo..', '.......yy..yy...'],
@@ -70,11 +66,6 @@ const SPRITES: Record<string, Sprite> = {
     rows: ['.........o....o.', '........oao..oao', '.oo.....oaaaaaao', 'oaao....oaaaaaao', 'oaao....oaeaaeao', '.owo....owwwnwwo',
       '..oaooooooawwo..', '..oaaaaaaaawwo..', '..oaaaaaaawwwo..', '..oaaaaaaaaaao..', '..ob.ob..ob.ob..', '..oo.oo..oo.oo..'],
     pal: { w: '#fffaf3' }, b: -0.25, acc: [4, 1],
-  },
-  piglet: {
-    rows: ['................', '.........oo.oo..', '........oaaaaao.', '........oaeaaeao', '........oapaanno', '.o.oooooaaaaaao.',
-      'oaoaaaaaaaaaao..', '..oaaaaaaaaaao..', '..oaaaaaaaaaao..', '..oabbbbbbbbao..', '..oa.oa..oa.oa..', '..oo.oo..oo.oo..'],
-    pal: {}, acc: [4, 1],
   },
   sheep: {
     rows: ['................', '..........oooo..', '...oooo..oabbbo.', '..oaaaaoobebbeo.', '.oaaaaaaaobpbbpo', 'oaaaaaaaaaobbbo.',
@@ -108,6 +99,28 @@ const SPRITES: Record<string, Sprite> = {
     frames: { flap: ['w...y......y...w', 'wo.oyobbbboyo.ow', 'wwoaaaaaaaaaaoww', '.woaaaaaaaaaaow.', '..oaieaaaaieao..', '..oaeeaaaaeeao..',
         '..oaeeaaaaeeao..', '..opaaammaaapo..', '...oaaccccaao...', '...oaccccccaoyo.', '...oaoaaaaoaoo..', '...oo.o..o.oo...'] }, // wings up
   },
+  capybara: { // drawn at double detail (32x24, shown at the usual size): boxy body, big blocky head, darker blunt muzzle
+    rows: [
+      '................................', '.............ooooo.ooooo........', '.............oaaao.oaaao........', '.............oaaaoooaaaooooooo..',
+      '............ooapaalllpaaaaaaaoo.', '........ooooollllllllllllllaaao.', '....ooooollllaaaaaaaaaaaaaaaaao.', '...ooaallaaaaaaaaaaaaaadddddddoo',
+      '..ooallaaaaaaaaaaaaaaadddddddddo', '..oalaaaaaaaaaaaaaeeeadddddddddo', '..oaaaaaaaaaaaaaaaaaaaddddddnddo', '..oaaaaaaaaaaaaaaaaaaadddddddddo',
+      '..oaaaaaaaaaaaaaaaaaaadddddddddo', '..oaaaaaaaaaaaaaaaaaaadddddddddo', '..oaaaaaaaaaaaaaaaaaaadddddddddo', '..oaaaaaaaaaaaaaaaaaaadddddddddo',
+      '..oaaaaaaaaaaaaaaaaaaadddddddddo', '..oabbbbaaaaaaaaaaaaaaadddddddoo', '..oaaaaabbbbbbbbaaaaaaaaaaaaaoo.', '..ooaaaaaaaaaaaabbbbbaoooooooo..',
+      '...ooaaaaaaaaaaaaaaaaoo.........', '....ooddddooooooddddoo..........', '.....oddddo....oddddo...........', '.....oooooo....oooooo...........',
+    ],
+    pal: {}, acc: [4, 1], hd: true,
+  },
+  piglet: { // double detail: perky pink ears, two dot eyes, a big snout looking at you, rosy cheeks and a curly tail
+    rows: [
+      '................ooo.......ooo...', '................opoo.....oopo...', '................oppo.....oppo...', '...............ooppoooooooppoo..',
+      '...............oppppaaaaappppo..', '.............ooopplllaaapppppoo.', '.ooooooooooooollllaaaaaaaaaapao.', 'ooaaaoaaaaalllaaaaaaaaaaaaaaaao.',
+      'oaoooaaalllaaaaaaaaeaaaaaaeaaao.', 'oaooaallaaaaaaaaaaaannnnnnnaaao.', 'oaooaaaaaaaaaaaaaaannnnnnnnnaao.', 'ooaaaaaaaaaaaaaaaaannnnnnnnnaao.',
+      '.oooaaaaaaaaaaaaapanndnnndnnpao.', '...oaaaaaaaaaaaaaaannnnnnnnnaao.', '...oaaaaaaaaaaaaaaannnnnnnnnaao.', '...oaaaaaaaaaaaaaaaannnnnnnaaao.',
+      '...oaaaaaaaaaaaaaaaaaaaaaaaaaoo.', '...oaaaaaaaaaaaaaaaaaaaaaaaaoo..', '...oaaaaaaaaaaaaaaaaaaaaaoooo...', '...ooaaaaaaaaaaaaaaaaaaaoo......',
+      '....ooaaaaaaaaaaaaaaaaaoo.......', '.....ooddddoooooooddddoo........', '......oddddo.....oddddo.........', '......oooooo.....oooooo.........',
+    ],
+    pal: { p: '#f48aa8', n: '#f7a8b8' }, acc: [4, 0], hd: true,
+  },
   platypus: {
     rows: ['................', '................', '........oooo....', '.......oaaaao...', '......oaaeaaao..', '......oaaaaayyyo',
       'bbbo.ooaaaaayyyo', 'bbbbaaaaaaaaoo..', 'bbbboaaaaaaaao..', '.ooooaaaaaaao...', '...oy.oy..oy.oy.', '...yy.yy..yy.yy.'],
@@ -128,7 +141,8 @@ const SPRITES: Record<string, Sprite> = {
 };
 for (const [k, { rows }] of Object.entries(SPRITES)) {
   const big = rows.length === 12 && rows.every((row) => row.length === 16);
-  console.assert(big || (rows.length === 10 && rows.every((row) => row.length === 12)), `pet ${k} must be 12x10 or 16x12`);
+  const hd = rows.length === 24 && rows.every((row) => row.length === 32);
+  console.assert(big || hd || (rows.length === 10 && rows.every((row) => row.length === 12)), `pet ${k} must be 12x10, 16x12 or 32x24`);
   console.assert(k in PETS, `pet ${k} must be in PETS`);
 }
 
@@ -139,7 +153,7 @@ const PET_W = 16; // the capybara's sprite width
 const PET_SCALE: Record<string, number> = Object.fromEntries(
   Object.entries(SPRITES).map(([kind, art]) => [kind, PET_W / (art as { rows: string[] }).rows[0].length]),
 );
-for (const [kind, scale] of Object.entries(PET_SCALE)) console.assert(scale >= 1, `pet ${kind} must not shrink below capybara size`);
+for (const [kind, scale] of Object.entries(PET_SCALE)) console.assert(scale >= 1 || SPRITES[kind].hd, `pet ${kind} must not shrink below capybara size`);
 
 // Pets with wings: these hover instead of trotting, with a wingbeat bob in the air and a small shadow left on the
 // floor beneath them. Everything else walks, and keeps its little hop.
@@ -157,7 +171,7 @@ export function petCanvas(kind: string, coat = 0, frame?: string) {
   if (!cv) {
     const base = SPRITES[kind] ?? SPRITES.cat, sp = { ...base, rows: (frame && base.frames?.[frame]) || base.rows };
     const a = coatOf(kind, coat);
-    const pal: Record<string, string> = { ...EYES, a, b: shade(a, sp.b ?? -0.12), o: shade(a, -0.42), ...sp.pal };
+    const pal: Record<string, string> = { ...EYES, a, b: shade(a, sp.b ?? -0.12), o: shade(a, -0.42), l: shade(a, 0.22), d: shade(a, -0.28), ...sp.pal };
     cv = document.createElement('canvas');
     cv.width = sp.rows[0].length;
     cv.height = sp.rows.length;
@@ -185,9 +199,10 @@ export function petIconURL(kind: string, coat = 0, acc?: string) {
   const cv = document.createElement('canvas');
   cv.width = 16; cv.height = 16;
   const g = cv.getContext('2d')!;
-  const pet = petCanvas(kind, coat), px = (16 - pet.width) / 2, py = 15 - pet.height, [ax, ay] = SPRITES[kind]?.acc ?? [0, 0];
-  g.drawImage(pet, px, py);
-  drawAcc(g, acc, px + ax, py + ay);
+  const hd = !!SPRITES[kind]?.hd, k = hd ? 0.5 : 1;
+  const pet = petCanvas(kind, coat), px = (16 - pet.width * k) / 2, py = 15 - pet.height * k, [ax, ay] = SPRITES[kind]?.acc ?? [0, 0];
+  g.drawImage(pet, px, py, pet.width * k, pet.height * k);
+  drawAcc(g, acc, px + ax, py + ay, sideOn(kind));
   return cv.toDataURL();
 }
 
@@ -199,7 +214,9 @@ const GOLD = '#ffcc2e', GOLD_L = '#fff3b0', CREAM = '#fff6e4';
 const BLUE = '#3d9bff', BLUE_D = '#2a6fd0', BLUE_L = '#9fd0ff', RED = '#ff4d4d', RED_D = '#d62f3c', RED_L = '#ffa39a';
 const PURPLE = '#9b6bff', PURPLE_D = '#7247d6', PURPLE_L = '#c6adff';
 const BROWN = '#c08a4e', BROWN_D = '#8f6337', BROWN_L = '#e0b078', INK_HAT = '#332a3c';
-function drawAcc(c: CanvasRenderingContext2D, acc: string, px: number, py: number) {
+// Side-on pets (the 16-wide art, except the front-facing dragon) see only one eye, so glasses show one lens.
+const sideOn = (kind: string) => kind !== 'dragon' && kind !== 'piglet' && (SPRITES[kind]?.rows[0].length ?? 12) >= 16;
+function drawAcc(c: CanvasRenderingContext2D, acc: string, px: number, py: number, side = false) {
   const rects: [number, number, number, number, string][] = [];
   const r = (x: number, y: number, w: number, h: number, col: string) => rects.push([x, y, w, h, col]);
   if (acc === 'bow') {
@@ -215,6 +232,10 @@ function drawAcc(c: CanvasRenderingContext2D, acc: string, px: number, py: numbe
     });
   } else if (acc === 'beanie') {
     r(2, -2, 8, 3, BLUE); r(3, -2, 4, 1, BLUE_L); r(2, 0, 8, 1, BLUE_D); r(5, -3, 2, 2, CREAM);
+  } else if (acc === 'glasses' && side) { // one heart lens, its arm back to the ear
+    r(7, 4, 1, 1, PINK); r(10, 4, 1, 1, PINK); r(7, 5, 4, 1, PINK); r(8, 6, 2, 1, PINK); r(8, 5, 1, 1, PINK_L); r(3, 4, 4, 1, PINK_D);
+  } else if (acc === 'shades' && side) {
+    r(7, 4, 4, 2, INK_HAT); r(8, 4, 1, 1, BLUE_L); r(8, 5, 1, 1, BLUE); r(3, 4, 4, 1, INK_HAT);
   } else if (acc === 'glasses') { // two little hearts joined at the bridge
     const heart = (x: number, y: number) => { r(x, y, 1, 1, PINK); r(x + 3, y, 1, 1, PINK); r(x, y + 1, 4, 1, PINK); r(x + 1, y + 2, 2, 1, PINK); };
     heart(1, 4); heart(7, 4); r(5, 4, 2, 1, PINK_D); r(1, 5, 1, 1, PINK_L); r(7, 5, 1, 1, PINK_L);
@@ -273,7 +294,7 @@ export const singPetAct = (seed: number, now: number) => (hash(seed + 0.9, Math.
 // Every 5 s a pet picks another floor tile in its room, trots there, then idles.
 // Sometimes it heads for a toy instead (cat tower, bed, ball...) and plays with it while it idles.
 // Each minute it may go visit a neighbouring room (near: room indexes), walking there along route() for a whole period.
-type Spot = { x: number; y: number; act?: string };
+type Spot = { x: number; y: number; act?: string; item?: string }; // item: the toy a 'chase' spot belongs to
 type Area = { spots: Spot[]; toys: Spot[]; laps?: Spot[] }; // laps: anyone sitting in that room
 export function petPos(seed: number, now: number, areas: Area[], home = 0, near: number[] = [], route?: (a: Spot, b: Spot) => Spot[] | null) {
   const period = 8000, stay = 12; // periods per room choice
@@ -298,7 +319,7 @@ export function petPos(seed: number, now: number, areas: Area[], home = 0, near:
       const e = m * m * (3 - 2 * m);
       if (!movingRooms && m === 1 && b.act === 'chase') {
         const w = now / 350, r = Math.sin((Math.PI * (f - 0.54)) / 0.46);
-        return { x: b.x + Math.sin(w) * 0.6 * r, y: b.y + Math.cos(w) * 0.3 * r, moving: true, left: Math.cos(w) < 0, act: b.act };
+        return { x: b.x + Math.sin(w) * 0.6 * r, y: b.y + Math.cos(w) * 0.3 * r, moving: true, left: Math.cos(w) < 0, act: b.act, toy: b.item, at: { x: b.x, y: b.y } };
       }
       const t = e * (path.length - 1), i = Math.min(path.length - 2, Math.floor(t)), p = path[i], q = path[i + 1];
       const left = q.x < p.x || (q.x === p.x && b.x < a.x);
@@ -310,13 +331,17 @@ export function petPos(seed: number, now: number, areas: Area[], home = 0, near:
   const e = m * m * (3 - 2 * m);
   if (m === 1 && b.act === 'chase') {
     const w = now / 350, r = Math.sin((Math.PI * (f - 0.54)) / 0.46);
-    return { x: b.x + Math.sin(w) * 0.6 * r, y: b.y + Math.cos(w) * 0.3 * r, moving: true, left: Math.cos(w) < 0, act: b.act };
+    return { x: b.x + Math.sin(w) * 0.6 * r, y: b.y + Math.cos(w) * 0.3 * r, moving: true, left: Math.cos(w) < 0, act: b.act, toy: b.item, at: { x: b.x, y: b.y } };
   }
   return { x: a.x + (b.x - a.x) * e, y: a.y + (b.y - a.y) * e, moving: m < 1, left: b.x < a.x, act: m === 1 ? b.act : undefined };
 }
 
 // x, y = top-left of the tile the pet is on, in art pixels. act: 'perch' sits on top, 'sleep' dozes.
 export function drawPet(c: CanvasRenderingContext2D, kind: string, x: number, y: number, moving: boolean, left: boolean, now: number, act?: string, coat = 0, acc?: string) {
+  // In the hamster wheel: up off the floor inside the drum, legs going. In the sandbox: stood in the sand, digging.
+  const tileX = x, tileY = y;
+  if (act === 'wheel') { y -= 5; moving = true; }
+  else if (act === 'dig') y -= 3;
   // 'sun' is a doze in a window's light and 'chair' a nap on a cushion: both lie down like sleep does.
   const sleeping = act === 'sleep' || act === 'sun' || act === 'chair', tricking = act === 'trick';
   // A flyer with wings stays off the floor unless it is perched or lying down; it holds a height and beats its wings
@@ -397,10 +422,28 @@ export function drawPet(c: CanvasRenderingContext2D, kind: string, x: number, y:
   // shrinking onto its head when the art is scaled up.
   if (acc) {
     c.save();
+    // Double-detail pets are shown at half scale; their accessories stay at the usual size, on a 16-wide grid.
+    const hd = !!SPRITES[kind]?.hd, ks = hd ? 1 : scale, w = hd ? pet.width / 2 : pet.width;
     c.translate(px, py);
-    c.scale(scale, scale);
-    if (left) { c.translate(pet.width, 0); c.scale(-1, 1); }
-    drawAcc(c, acc, ax, ay);
+    c.scale(ks, ks);
+    if (left) { c.translate(w, 0); c.scale(-1, 1); }
+    drawAcc(c, acc, ax, ay, sideOn(kind));
     c.restore();
+  }
+  if (act === 'wheel') { // the rungs come round past the hamster as the wheel spins
+    const spin = now / 140;
+    c.fillStyle = '#a8a0b8';
+    for (let k = 0; k < 12; k++) {
+      const t = spin + (k * Math.PI) / 6;
+      if (Math.sin(t) > -0.2) c.fillRect(Math.round(tileX + 8 + 6.4 * Math.cos(t)), Math.round(tileY + 2 + 6.4 * Math.sin(t)), 1, 1);
+    }
+  } else if (act === 'dig') { // sand kicked up behind, in little arcs
+    for (let k = 0; k < 3; k++) {
+      const f = ((now / 500) + k / 3) % 1, back = left ? 1 : -1;
+      c.globalAlpha = 1 - f;
+      c.fillStyle = k % 2 ? '#e2c88a' : '#f2dca0';
+      c.fillRect(Math.round(tileX + 8 + back * (2 + f * 7)), Math.round(tileY + 9 - Math.sin(f * Math.PI) * 6), 1, 1);
+    }
+    c.globalAlpha = 1;
   }
 }

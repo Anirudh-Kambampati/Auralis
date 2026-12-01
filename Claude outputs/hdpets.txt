@@ -1,0 +1,22 @@
+  capybara: { // drawn at double detail (32x24, shown at the usual size): boxy body, big blocky head, darker blunt muzzle
+    rows: [
+      '................................', '.............ooooo.ooooo........', '.............oaaao.oaaao........', '.............oaaaoooaaaooooooo..',
+      '............ooapaalllpaaaaaaaoo.', '........ooooollllllllllllllaaao.', '....ooooollllaaaaaaaaaaaaaaaaao.', '...ooaallaaaaaaaaaaaaaadddddddoo',
+      '..ooallaaaaaaaaaaaaaaadddddddddo', '..oalaaaaaaaaaaaaaeeeadddddddddo', '..oaaaaaaaaaaaaaaaaaaaddddddnddo', '..oaaaaaaaaaaaaaaaaaaadddddddddo',
+      '..oaaaaaaaaaaaaaaaaaaadddddddddo', '..oaaaaaaaaaaaaaaaaaaadddddddddo', '..oaaaaaaaaaaaaaaaaaaadddddddddo', '..oaaaaaaaaaaaaaaaaaaadddddddddo',
+      '..oaaaaaaaaaaaaaaaaaaadddddddddo', '..oabbbbaaaaaaaaaaaaaaadddddddoo', '..oaaaaabbbbbbbbaaaaaaaaaaaaaoo.', '..ooaaaaaaaaaaaabbbbbaoooooooo..',
+      '...ooaaaaaaaaaaaaaaaaoo.........', '....ooddddooooooddddoo..........', '.....oddddo....oddddo...........', '.....oooooo....oooooo...........',
+    ],
+    pal: {}, acc: [4, 1], hd: true,
+  },
+  piglet: { // double detail: perky pink ears, two dot eyes, a big snout looking at you, rosy cheeks and a curly tail
+    rows: [
+      '................ooo.......ooo...', '................opoo.....oopo...', '................oppo.....oppo...', '...............ooppoooooooppoo..',
+      '...............oppppaaaaappppo..', '.............ooopplllaaapppppoo.', '.ooooooooooooollllaaaaaaaaaapao.', 'ooaaaoaaaaalllaaaaaaaaaaaaaaaao.',
+      'oaoooaaalllaaaaaaaaeaaaaaaeaaao.', 'oaooaallaaaaaaaaaaaannnnnnnaaao.', 'oaooaaaaaaaaaaaaaaannnnnnnnnaao.', 'ooaaaaaaaaaaaaaaaaannnnnnnnnaao.',
+      '.oooaaaaaaaaaaaaapanndnnndnnpao.', '...oaaaaaaaaaaaaaaannnnnnnnnaao.', '...oaaaaaaaaaaaaaaannnnnnnnnaao.', '...oaaaaaaaaaaaaaaaannnnnnnaaao.',
+      '...oaaaaaaaaaaaaaaaaaaaaaaaaaoo.', '...oaaaaaaaaaaaaaaaaaaaaaaaaoo..', '...oaaaaaaaaaaaaaaaaaaaaaoooo...', '...ooaaaaaaaaaaaaaaaaaaaoo......',
+      '....ooaaaaaaaaaaaaaaaaaoo.......', '.....ooddddoooooooddddoo........', '......oddddo.....oddddo.........', '......oooooo.....oooooo.........',
+    ],
+    pal: { p: '#f48aa8', n: '#f7a8b8' }, acc: [4, 0], hd: true,
+  },

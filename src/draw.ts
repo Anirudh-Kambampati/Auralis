@@ -825,10 +825,47 @@ const PANTS = '#5a5080';
 
 // A character using a piece of furniture: x, y = top-left of the furniture tile they are on.
 // The furniture itself is drawn first, except chairs, which wrap around the sitter.
+// Which exercises each resistance tube does, and how fast (ms per radian: heavier tubes are slower).
+const TUBE_PLANS: Record<string, { tempo: number; moves: string[] }> = {
+  resistanceBands: { tempo: 420, moves: ['press', 'curl'] },
+  tubeLight: { tempo: 380, moves: ['curl', 'kickback'] },
+  tubeMedium: { tempo: 420, moves: ['curl', 'press'] },
+  tubeHeavy: { tempo: 470, moves: ['seatedRow', 'fly'] },
+  tubeXHeavy: { tempo: 520, moves: ['bentRow', 'fly', 'deadlift'] },
+  tubeSet: { tempo: 440, moves: ['curl', 'kickback', 'press', 'seatedRow', 'fly', 'bentRow', 'deadlift'] },
+};
+const TUBE_COLS: Record<string, string> = { tubeLight: '#4f7fe0', tubeMedium: '#e85a5a', tubeHeavy: '#3fae6a', tubeXHeavy: '#3a3448', tubeSet: '#e85a5a' };
+// The front-facing body with the arms at its sides taken off (rows 15-16), for poses that draw their own arms.
+function armless(rows: string[]) {
+  return rows.map((row, y) => (y === 15 || y === 16 ? [...row].map((ch, x) => (x === 1 || x === 14 ? '.' : x === 2 || x === 13 ? 'o' : ch)).join('') : row));
+}
+// An arm from (x0, y0) to (x1, y1): two pixels of skin with an outline round them.
+function limb(c: Ctx, x0: number, y0: number, x1: number, y1: number, skin: string) {
+  const n = Math.max(1, Math.abs(x1 - x0), Math.abs(y1 - y0));
+  for (const pass of [0, 1]) for (let i = 0; i <= n; i++) {
+    const px = x0 + Math.round(((x1 - x0) * i) / n), py = y0 + Math.round(((y1 - y0) * i) / n);
+    if (pass) r(c, px, py, 2, 2, skin); else r(c, px - 1, py - 1, 4, 4, OUT);
+  }
+}
 export function drawActing(c: Ctx, look: Look, act: string, item: string, x: number, y: number, t: number, col?: string, studying = false, seat?: Seat) {
   if (act === 'sit' && seat?.rot && canRotate(item) && drawSeatedTurned(c, look, item, x, y, t, col, seat)) return;
   if (CHAIRS[item]) return drawSeated(c, look, x, y, t, col, item, studying);
   const beat = Math.floor(t / 260) % 2;
+  if (act === 'sleep' && item === 'bunkBed' && seat) {
+    // A bunk bed seen from the side: the left tile sleeps in the bottom bunk, the middle one up top, the ladder end
+    // in the bottom bunk again further along. Head on the pillow above the blanket, z's drifting up.
+    const k = Math.round((x - seat.x) / T), top = k === 1;
+    const hx = seat.x + (k === 2 ? 14 : 1), mattress = seat.y + (top ? -12.4 : 8.6);
+    c.save(); c.beginPath(); c.rect(hx - 2, mattress - 20, 20, 20); c.clip();     // only the head and shoulders show
+    drawSitter(c, look, hx, mattress - 15, 14, true);
+    c.restore();
+    const p = (t / 1600) % 1;
+    c.globalAlpha = 1 - p;
+    const zx = Math.round(hx + 12 + p * 4), zy = Math.round(mattress - 14 - p * 8);
+    r(c, zx, zy, 3, 1, '#fffaf3'); r(c, zx + 1, zy + 1, 1, 1, '#fffaf3'); r(c, zx, zy + 2, 3, 1, '#fffaf3');
+    c.globalAlpha = 1;
+    return;
+  }
   if (act === 'sleep') {
     // Tucked in: head on the pillow, blanket up to the chin, z's drifting up.
     drawSitter(c, look, x, y - 3, 14, true);
@@ -868,6 +905,70 @@ export function drawActing(c: Ctx, look: Look, act: string, item: string, x: num
     r(c, mid, by, h2 - mid, 1, '#8fd0a8');
     r(c, h1 - 1, by - 1, 3, 3, OUT);
     r(c, h2 - 2, by - 1, 3, 3, OUT);
+  } else if (act === 'band') {
+    // Working out with a resistance tube stood on underfoot: each tube has its own exercises (heavier ones go slower),
+    // switching every few reps. The character is drawn without the arms at their sides, so the working arms can move freely.
+    const plan = TUBE_PLANS[item] ?? TUBE_PLANS.resistanceBands;
+    const per = 2 * Math.PI * plan.tempo, ex = plan.moves[Math.floor(t / (per * 4)) % plan.moves.length];
+    const p = (1 - Math.cos(t / plan.tempo)) / 2, k = avatarScale(look);
+    const dip = ex === 'deadlift' ? Math.round((1 - p) * 2) : 0;
+    const tube0 = TUBE_COLS[item] ?? col ?? '#7fb2e8', band0 = p > 0.6 ? shade(tube0, 0.18) : tube0;
+    const cord = (x0: number, y0: number, x1: number, y1: number) => {
+      const n = Math.max(1, Math.abs(x1 - x0), Math.abs(y1 - y0));
+      for (let i = 0; i <= n; i++) r(c, x0 + Math.round(((x1 - x0) * i) / n), y0 + Math.round(((y1 - y0) * i) / n), 2, 1, band0);
+    };
+    if (ex === 'kickback' || ex === 'seatedRow') {
+      // Side-on, facing right: the profile sprite (head and body) with legs and arms drawn to suit the move.
+      scaledAt(c, k, x + 8, y + 16, () => {
+        if (ex === 'kickback') {
+          // Standing, one hand on a door anchor in front; the tube loops round the back ankle, which kicks up and back.
+          r(c, x + 15, y + 2, 1, 14, '#a8a0b8'); r(c, x + 14, y + 8, 2, 2, '#5a5070'); r(c, x + 14, y + 13, 2, 2, '#5a5070'); // the anchor post
+          r(c, x + 4, y + 14, 8, 2, 'rgba(58,38,51,0.22)');
+          const a = p * 1.4, fx = x + 6 - Math.round(Math.sin(a) * 6), fy = y + 12 + Math.round(Math.cos(a) * 3);
+          c.drawImage(profileSprite(look), x, y - 4);
+          limb(c, x + 8, y + 12, x + 8, y + 14, PANTS); r(c, x + 8, y + 15, 3, 1, OUT);                 // the standing leg and foot
+          limb(c, x + 6, y + 12, fx, fy, PANTS); r(c, fx - 1, fy, 2, 2, OUT);                          // the kicking leg
+          cord(fx, fy + 1, x + 14, y + 14);
+          limb(c, x + 10, y + 9, x + 14, y + 8, look.skin);                                             // the arm steadying on the post
+        } else {
+          // Sitting on the floor, legs out in front with the tube round the feet, rowing the handles back to the ribs.
+          r(c, x + 2, y + 15, 14, 1, 'rgba(58,38,51,0.22)');
+          limb(c, x + 9, y + 13, x + 15, y + 13, PANTS); r(c, x + 16, y + 11, 1, 3, OUT);
+          c.drawImage(profileSprite(look), x, y - 3);
+          const hand: [number, number] = [x + 14 - Math.round(p * 8), y + 11], elbow: [number, number] = [x + 10 - Math.round(p * 6), y + 13 - Math.round(p * 2)];
+          limb(c, x + 8, y + 9, ...elbow, look.skin); limb(c, ...elbow, ...hand, look.skin);
+          cord(x + 16, y + 12, hand[0] + 1, hand[1] + 1);
+          r(c, hand[0] - 1, hand[1] - 2, 2, 4, '#2a2633');
+        }
+      });
+      return;
+    }
+    r(c, x + 8 - 4 * k, y + 14, 8 * k, 2, 'rgba(58,38,51,0.22)');
+    scaledAt(c, k, x + 8, y + 16, () => {
+      const body = baked(`av|${lookKey(look)}|armless`, 16, AVATAR_H, (g) => paintRows(g, armless(avatarRows(look, 0, false)), lookPal(look)));
+      if (ex === 'bentRow') {
+        // Hinged forward at the hips: the legs stay put and the head and body drop, so we look down onto their back a little.
+        c.drawImage(body, 0, 14, 16, 7, x, y + 8, 16, 7);
+        c.drawImage(body, 0, 0, 16, 14, x, y - 3, 16, 14);
+      } else c.drawImage(body, x, y - 6 + dip);
+      const sy = y + 9 + dip, tube = TUBE_COLS[item] ?? col ?? '#7fb2e8', band = p > 0.6 ? shade(tube, 0.18) : tube;
+      for (const side of [0, 1]) {
+        const m = side ? -1 : 1, sx = side ? x + 13 : x + 2; // m mirrors the left arm's moves onto the right
+        const at = (dx: number, dy: number): [number, number] => [sx - m * dx, sy + dy];
+        let elbow: [number, number] | null = null, hand: [number, number];
+        if (ex === 'press') hand = at(1, -1 - Math.round(p * 15));
+        else if (ex === 'curl') { elbow = at(0, 4); hand = at(-Math.round(Math.sin(p * Math.PI / 2) * 3), 8 - Math.round(p * 9)); } // forearm swings up in front
+        else if (ex === 'fly') hand = at(Math.round(1 + p * 6), 5 - Math.round(p * 5));
+        else if (ex === 'bentRow') { elbow = at(Math.round(1 + p * 3), 3 - Math.round(p * 3)); hand = at(0, 6 - Math.round(p * 4)); } // elbows drive up and out
+        else hand = at(-1, 6 - Math.round(p * 2) - dip); // deadlift: the hands ride the hips up as the knees straighten
+        // The tube runs from under the foot to the hand: two pixels thick, paler as it pulls tight.
+        const fx = side ? x + 10 : x + 5, n = Math.max(1, Math.abs(y + 13 - hand[1]), Math.abs(hand[0] - fx));
+        for (let i = 0; i <= n; i++) r(c, fx + Math.round(((hand[0] - fx) * i) / n), y + 13 + Math.round(((hand[1] + 1 - (y + 13)) * i) / n), 2, 1, band);
+        limb(c, sx, sy, ...(elbow ?? hand), look.skin);
+        if (elbow) limb(c, ...elbow, ...hand, look.skin);
+        r(c, hand[0] - 2, hand[1] - 1, 5, 2, '#2a2633'); r(c, hand[0] - 1, hand[1] - 1, 3, 1, '#5a5466'); // black foam handle
+      }
+    });
   } else if (act === 'run') {
     drawAvatar(c, look, x, y - 3, 1 + (Math.floor(t / 110) % 2), false);
   } else if (act === 'lift') {
@@ -3309,10 +3410,7 @@ const RECIPES: Record<string, [number, string, string]> = {
   stumpSeat: [2, '', 'b2,6,12,11,#a87a58|r3,8,1,7,#8a5a3c|r8,9,1,6,#8a5a3c|o8,6,6,#d9b48a|d8,6,3,#c8a078|d8,6,1,#a87a58'],
   clubChair: [6, '#b07a4e', 'b2,0,12,12,$|r4,2,1,1,$D|r8,2,1,1,$D|r11,2,1,1,$D|r6,5,1,1,$D|r10,5,1,1,$D|b0,6,4,14,$d|b12,6,4,14,$d|b3,10,10,9,$l|r3,20,2,2,O|r11,20,2,2,O'],
   ottoman: [2, '#f2b48a', 'b1,4,14,11,$|r2,5,12,2,$l|r5,9,1,1,$D|r10,9,1,1,$D|r2,15,2,2,O|r12,15,2,2,O'],
-  bunkBed: [20, '#9db4ee', 'r0,0,2,66,#c58b5a|r30,0,2,66,#c58b5a|b1,4,30,16,#fff8f0|b1,10,30,10,$|b4,5,10,5,#ffffff|r1,22,30,2,#c58b5a|r26,2,2,22,#8a5a3c|b1,26,30,40,#fff8f0|b4,28,10,6,#ffffff|b1,36,30,30,$l|r1,44,30,1,$|r1,54,30,1,$'],
   singleBed: [6, '#f4a6b8', 'b0,0,16,10,#c58b5a|h8,4,#f4a6b8|b1,6,14,30,#a8714a|r2,8,12,26,#fff8f0|b3,9,10,6,#ffffff|b1,18,14,18,$|r2,22,12,1,$l|r2,28,12,1,$l'],
-  daybed: [10, '#cfe1f7', 'b0,0,32,12,#fffaf3|r2,2,1,8,#e8e3dc|r6,2,1,8,#e8e3dc|r10,2,1,8,#e8e3dc|r14,2,1,8,#e8e3dc|r18,2,1,8,#e8e3dc|r22,2,1,8,#e8e3dc|r26,2,1,8,#e8e3dc|b0,10,32,12,$|b3,8,8,5,#ffffff|r2,22,2,3,O|r28,22,2,3,O'],
-  cloudBed: [6, '#f2c4d0', 'o8,8,6,#ffffff|o16,6,7,#ffffff|o24,8,6,#ffffff|b1,10,30,26,#ffffff|b2,12,28,8,#f8f4ff|b1,20,30,16,$|r2,24,28,1,$l|d6,30,1,$d|d26,30,1,$d'],
   makeupTable: [16, '#fffaf3', 'o16,7,7,#ffd27a|d16,7,6,#d4f0fb|r13,3,1,4,#ffffff|f8,1,2,2,#fff3b0|f23,1,2,2,#fff3b0|b0,14,32,8,$|r2,22,2,10,$d|r28,22,2,10,$d|r12,16,8,1,$d|b4,11,3,4,#f48a8a|b24,11,4,4,#b89af0'],
   jewelryBox: [0, '#f48a8a', 'b3,7,10,7,$|r3,9,10,1,$d|r7,10,2,1,#ffd34d|d6,6,1,#7fb2e8|r9,5,2,2,#ffd34d'],
   bedsideLamp: [0, '#ffd27a', 'r7,8,2,5,#a8a0b8|r5,13,6,1,#a8a0b8|b3,2,10,7,$|r4,3,8,1,$l'],
@@ -3330,7 +3428,6 @@ const RECIPES: Record<string, [number, string, string]> = {
   radiator: [4, '', 'b1,2,30,16,#fffaf3|r4,4,1,12,#e8e3dc|r8,4,1,12,#e8e3dc|r12,4,1,12,#e8e3dc|r16,4,1,12,#e8e3dc|r20,4,1,12,#e8e3dc|r24,4,1,12,#e8e3dc|r28,4,1,12,#e8e3dc|r3,18,2,2,#a8a0b8|r27,18,2,2,#a8a0b8|f10,0,1,2,#f7b58a|f20,0,1,2,#f7b58a'],
   heater: [8, '#f48a8a', 'b2,2,12,20,$|r4,5,8,10,#3a2633|f5,7,6,1,#f28a3a|f5,10,6,1,#ffd34d|f5,13,6,1,#f28a3a|r6,17,4,2,#fffaf3|r3,22,10,2,#5a5070'],
   airPurifier: [10, '', 'b3,0,10,24,#fffaf3|o8,5,3,#e8e3dc|d8,5,1,#cfe1f7|r5,10,6,1,#e8e3dc|r5,13,6,1,#e8e3dc|r5,16,6,1,#e8e3dc|f7,20,2,1,#8fd0a8'],
-  projector: [0, '', 'b2,7,12,7,#e8e3dc|o5,10,2,#5a5070|d5,10,1,#cfe1f7|r10,9,3,1,#a8a0b8|f12,11,1,1,#8fd0a8'],
   magazineRack: [4, '#d9a06a', 'r2,8,1,12,$D|r13,8,1,12,$D|b3,2,5,12,#f48a8a|b7,3,5,11,#7fb2e8|b10,4,4,10,#ffd27a|b2,12,12,6,$|r3,14,10,1,$l'],
   consoleTable: [4, '#f0d2a8', 'r2,8,2,14,$d|r28,8,2,14,$d|r4,16,24,2,$d|b0,2,32,6,$|b6,13,6,3,#9db4ee|b20,12,7,4,#fffaf3'],
   candles: [0, '', 'b3,8,3,6,#fffaf3|b7,5,3,9,#fff4e6|b11,9,3,5,#fffaf3|f4,6,1,2,#ffd34d|f8,3,1,2,#ffd34d|f12,7,1,2,#ffd34d|r2,14,12,1,#d9a06a'],
@@ -3401,10 +3498,8 @@ const RECIPES: Record<string, [number, string, string]> = {
   puzzleTable: [4, '#d9a06a', 'r3,12,2,10,$D|r27,12,2,10,$D|b0,2,32,10,$|r3,4,20,6,#9db4ee|r3,4,8,3,#8fd0a8|r14,7,9,3,#ffd27a|r24,5,3,3,#f48a8a|r27,7,2,2,#b89af0'],
   ballPit: [0, '#9db4ee', 'b0,2,32,30,$|r2,4,28,26,$l|S6,8,2,#f48a8a|S12,10,2,#ffd27a|S20,8,2,#8fd0a8|S26,12,2,#b89af0|S8,16,2,#7fb2e8|S16,18,2,#f48a8a|S24,20,2,#ffd27a|S10,24,2,#8fd0a8|S20,26,2,#f4a6c8'],
   bowling: [6, '', 'r6,2,2,8,#ffffff|r9,4,2,8,#ffffff|r12,2,2,8,#ffffff|r6,4,2,1,#f48a8a|r9,6,2,1,#f48a8a|r12,4,2,1,#f48a8a|b5,12,10,3,#d9a06a|o3,18,3,#3a3448'],
-  rockingHorse: [10, '#fffaf3', 'b10,0,6,7,$|r14,3,1,1,O|r9,0,2,10,#f48a8a|b2,6,12,8,$|r1,7,2,4,#f48a8a|r4,14,1,6,$d|r11,14,1,6,$d|r0,20,16,2,#b07a4e'],
   vrHeadset: [0, '', 'b2,7,12,6,#3a3448|r3,8,4,3,#7fb2e8|r9,8,4,3,#7fb2e8|r1,9,1,2,#5a5070|r14,9,1,2,#5a5070|f7,6,2,1,#8fd0a8'],
   gamerBeanbag: [4, '', 'S8,10,7,#3a3448|r3,6,10,1,#f48a8a|r4,8,8,1,#7fb2e8'],
-  karaoke: [12, '#f4a6b8', 'r12,0,1,9,#a8a0b8|o12,1,2,#5a5070|b1,8,14,18,$|o8,16,4,#3a3448|d8,16,2,#5a5070|r3,10,10,2,#2b2530|f4,10,3,1,#8fd0a8|f9,10,3,1,#ffd27a'],
   retroTV: [12, '#b07a4e', 'r4,0,1,5,#3a3448|r11,0,1,5,#3a3448|b0,4,16,16,$|b2,6,10,11,#2b2530|f3,7,8,9,#8fc4f0|r13,8,2,2,#ffd27a|r13,12,2,2,#f48a8a|r3,20,2,8,$D|r11,20,2,8,$D'],
   yogaMat: [0, '#b89af0', 'b1,6,14,9,$|r2,7,12,1,$l|o14,7,2,$d'],
   rowingMachine: [4, '', 'r1,14,30,2,#5a5070|b2,6,10,6,#3a3448|o6,9,3,#7fb2e8|b14,10,8,3,#2b2530|r24,6,6,2,#a8a0b8|r26,8,2,8,#5a5070'],
@@ -3416,23 +3511,18 @@ const RECIPES: Record<string, [number, string, string]> = {
   balanceBoard: [0, '#d9a06a', 'o8,13,2,#5a5070|b0,8,16,4,$|r2,9,12,1,$l'],
   foamRoller: [0, '#7fb2e8', 'b1,7,14,7,$|r2,8,12,1,$l|r4,7,1,7,$d|r8,7,1,7,$d|r12,7,1,7,$d'],
   speedBag: [16, '', 'b0,0,16,4,#8a5a3c|r7,4,2,2,#a8a0b8|o8,9,3,#f48a8a|r7,6,1,1,#ffffff|r7,13,2,19,#5a5070|r3,30,10,2,#5a5070'],
-  climbingWall: [24, '', 'b0,0,32,40,#c8b8a8|o5,5,2,#f48a8a|o14,9,2,#7fb2e8|o24,4,2,#ffd27a|o9,17,2,#8fd0a8|o22,15,2,#b89af0|o6,27,2,#ffd27a|o18,25,2,#f48a8a|o27,30,2,#7fb2e8'],
   elliptical: [14, '', 'r3,0,2,18,#5a5070|r11,0,2,18,#5a5070|b4,2,8,4,#3a3448|f6,3,4,1,#8fd0a8|o8,22,5,#7a7090|d8,22,3,#5a5070|r1,28,14,2,#5a5070'],
   hulaHoop: [4, '', 'r4,7,8,1,#ffd27a|r2,8,12,1,#f48a8a|r1,9,1,7,#f48a8a|r14,9,1,7,#f48a8a|r2,16,12,1,#f48a8a|r4,17,8,1,#ffd27a'],
   medicineBalls: [2, '', 'S12,10,3,#7a7090|r10,9,4,1,#ffd27a|S5,13,4,#3a3448|r2,12,6,1,#f48a8a'],
   boxingDummy: [16, '', 'o8,30,4,#3a3448|r7,22,2,6,#5a5070|b4,6,8,16,#e06a5a|r3,8,10,2,#3a3448|o8,3,3,#f2c48a'],
   scratchPost: [10, '#f4a6b8', 'r6,4,4,18,#e8d3b0|r6,7,4,1,#c8a878|r6,11,4,1,#c8a878|r6,15,4,1,#c8a878|r6,19,4,1,#c8a878|b1,21,14,5,$|b2,0,12,4,$'],
-  hamsterWheel: [8, '', 'r7,3,2,14,#c8c0d0|r3,18,10,4,#7fb2e8|o8,10,8,#a8a0b8|d8,10,7,#e8f6ff|s5,10,6,1,#a8a0b8'],
   birdPerch: [16, '', 'r7,4,2,24,#b07a4e|r2,2,12,2,#b07a4e|o12,6,2,#8fd0a8|r4,28,8,4,#8a5a3c'],
-  petTent: [8, '#f4a6b8', 'r7,0,2,4,$d|r6,2,4,2,$|r4,4,8,2,$|r3,6,10,2,$|r2,8,12,2,$|r1,10,14,2,$|r0,12,16,10,$|r6,14,4,8,#3a2633|r0,22,16,2,#fffaf3'],
   petSofa: [4, '#9db4ee', 'b1,0,14,9,$d|b0,6,4,12,$|b12,6,4,12,$|b3,8,10,8,$l|r2,18,2,2,O|r12,18,2,2,O'],
   foodBowl: [0, '#f48a8a', 'b3,10,10,4,$|r4,9,8,2,#c8805a|r5,8,2,1,#a8603a|r9,8,2,1,#a8603a'],
   fountain: [0, '', 'b3,9,10,5,#cfe1f7|r5,8,6,2,#7fb2e8|r7,4,2,4,#fffaf3|f6,3,1,1,#7fb2e8|f9,2,1,1,#7fb2e8'],
   toyMouse: [0, '', 'b5,10,6,4,#b8b0c0|r3,12,2,1,#f4a6b8|r9,11,1,1,O|r6,9,2,1,#f4a6b8'],
-  chewBone: [0, '', 'r5,11,6,2,#fff4e6|o4,10,1,#fff4e6|o4,13,1,#fff4e6|o12,10,1,#fff4e6|o12,13,1,#fff4e6'],
   petTunnel: [2, '#ffd27a', 'b0,4,32,14,$|r2,6,28,1,$l|r8,4,1,14,$d|r16,4,1,14,$d|r24,4,1,14,$d|o3,11,5,#3a2633'],
   petStairs: [8, '#d9b48a', 'b10,0,6,24,$|b5,8,6,16,$l|b0,16,6,8,$'],
-  sandbox: [0, '', 'b0,4,16,12,#b07a4e|r2,6,12,8,#f2dca0|r4,8,3,2,#f48a8a|r10,10,2,3,#7fb2e8'],
   treatJar: [0, '', 'b4,4,8,10,#d4f0fb|r5,2,6,2,#f4a6b8|r6,8,4,2,#c8805a|r7,11,3,1,#c8805a'],
   petBasket: [2, '#f4a6b8', 'r4,2,1,4,#c8a078|r11,2,1,4,#c8a078|r4,1,8,1,#c8a078|b0,6,16,10,#d9b48a|r1,8,14,1,#c8a078|r1,11,14,1,#c8a078|b2,4,12,5,$'],
   petHammock: [6, '#8fd0a8', 'r0,0,2,20,#b07a4e|r14,0,2,20,#b07a4e|b2,8,12,6,$|r3,9,10,1,$l|r1,18,14,2,#b07a4e'],
@@ -3454,7 +3544,6 @@ const RECIPES: Record<string, [number, string, string]> = {
   sleigh: [8, '#e06a5a', 'r0,22,32,2,#ffd34d|r1,20,1,2,#ffd34d|r29,18,2,4,#ffd34d|b2,0,8,14,$|b2,8,28,12,$|r4,10,24,2,#ffd34d|b20,4,8,6,#4f9a6a|h24,6,#ffd34d'],
   reindeer: [10, '', 'r3,0,1,4,#b07a4e|r12,0,1,4,#b07a4e|r2,0,2,1,#b07a4e|r12,0,2,1,#b07a4e|o8,18,6,#c8966a|d8,19,3,#e8d3b0|o8,6,4,#c8966a|r6,5,1,1,O|r9,5,1,1,O|d8,8,1,#f48a8a'],
   // ---- festivals ----
-  rangoli: [0, '', 'o16,16,13,#f48a8a|d16,16,10,#ffd27a|d16,16,7,#8fd0a8|d16,16,4,#b89af0|d16,16,1,#fffaf3|o16,4,2,#7fb2e8|o16,28,2,#7fb2e8|o4,16,2,#7fb2e8|o28,16,2,#7fb2e8|d8,8,2,#f28a3a|d24,8,2,#f28a3a|d8,24,2,#f28a3a|d24,24,2,#f28a3a'],
   skyLantern: [16, '', 'r12,0,2,32,#8a5a3c|r6,1,8,1,#8a5a3c|r7,2,1,3,#3a3448|b3,5,9,9,#f28a3a|r5,7,5,5,#ffd27a|f6,8,3,3,#fff3b0|r4,14,1,6,#f48a8a|r7,14,1,8,#f48a8a|r10,14,1,6,#f48a8a|b9,29,7,3,#8a5a3c'],
   mithaiBox: [0, '', 'b2,7,12,7,#f4a6c8|r2,10,12,1,#ffd34d|o5,5,1,#ffd27a|o8,4,1,#fffaf3|o11,5,1,#f28a3a'],
   sparklers: [2, '', 'b3,9,10,9,#e06a5a|r3,12,10,1,#ffd34d|r5,1,1,8,#a8a0b8|r8,0,1,9,#a8a0b8|r11,2,1,7,#a8a0b8|f4,0,3,2,#fff3b0|f7,0,3,1,#ffd34d|f10,1,3,2,#fff3b0|f8,1,1,1,#ffffff'],
@@ -3490,7 +3579,6 @@ const RECIPES: Record<string, [number, string, string]> = {
   hotCrossBuns: [0, '', 'r1,12,14,2,#e8e3dc|o4,10,3,#d9a06a|o11,10,3,#d9a06a|r2,10,5,1,#fffaf3|r4,8,1,5,#fffaf3|r9,10,5,1,#fffaf3|r11,8,1,5,#fffaf3'],
   lotusLamp: [0, '', 'r4,13,8,1,#8fd0a8|r3,10,10,3,#f4a6c8|r2,9,2,2,#f4a6c8|r12,9,2,2,#f4a6c8|r5,7,2,4,#f7c0c8|r9,7,2,4,#f7c0c8|r7,6,2,5,#fbd8e0|f7,3,2,3,#ffd34d|r7,5,2,1,#c8805a'],
   deskCalendar: [0, '', 'b3,4,10,10,#fffaf3|r3,4,10,3,#e06a5a|r5,2,1,3,#3a3448|r10,2,1,3,#3a3448|r5,9,1,1,#a8a0b8|r7,9,1,1,#a8a0b8|r9,9,1,1,#e06a5a|r5,11,1,1,#a8a0b8|r7,11,1,1,#a8a0b8|r9,11,1,1,#a8a0b8'],
-  projectorScreen: [0, '#c58b5a', 'b0,0,48,16,$|b2,2,44,12,#ffffff|r4,4,10,4,#e8e3dc|r18,4,10,4,#e8e3dc|r4,10,10,4,#e8e3dc|r18,10,10,4,#e8e3dc|b0,12,48,2,$d|r2,14,2,1,#8a5a3c|r44,14,2,1,#8a5a3c'],
   // The air conditioner hangs on the wall: a wide white body, two louver slats across the front, a cool readout and
   // a single mint standby light. Trades its colour with the room like any other pastel piece. Its body is inset
   // inside the two wall tiles (4 px at the sides, 3 px above in the lower row and clear of the crown in the upper
@@ -3534,6 +3622,18 @@ DRAW.bust = lookDraw('bust'); // the old bust's drawing is gone
 ALT.bust = [lookDraw('bust|1')]; // the helmeted warrior
 OVERHANG.sculpture = 21; // the tallest look, a statue on its plinth
 OVERHANG.bust = 22; // the warrior's crest
+// Pet things, redrawn: the hamster wheel, the pet tent, the chew bone and the sandbox.
+for (const k of ['hamsterWheel', 'petTent', 'chewBone', 'sandbox']) DRAW[k] = lookDraw(k);
+OVERHANG.hamsterWheel = 6; OVERHANG.petTent = 11; OVERHANG.sandbox = 4;
+// And the beds: the bunk bed, the daybed and the cloud bed.
+for (const k of ['bunkBed', 'daybed', 'cloudBed']) DRAW[k] = lookDraw(k);
+DRAW.projector = lookDraw('projector');
+DRAW.rangoli = lookDraw('rangoli'); ALT.rangoli = [1, 2, 3, 4].map((k) => lookDraw(`rangoli|${k}`));
+DRAW.karaoke = lookDraw('karaoke'); OVERHANG.karaoke = 12;
+DRAW.rockingHorse = lookDraw('rockingHorse'); OVERHANG.rockingHorse = 10;
+DRAW.climbingWall = lookDraw('climbingWall'); OVERHANG.climbingWall = 24;
+DRAW.projectorScreen = lookDraw('projectorScreen'); OVERHANG.projectorScreen = 25;
+OVERHANG.bunkBed = 20; ALT.bunkBed = [lookDraw('bunkBed|1')]; // the white metal bunk bed OVERHANG.daybed = 10; OVERHANG.cloudBed = 11;
 
 // s = which style of the item (see ITEMS[item].looks); 0 is the original.
 // rot = which way it faces (0 front, 1 and 3 sideways, 2 away); h = its depth; lying = seen from above (rugs, beds).

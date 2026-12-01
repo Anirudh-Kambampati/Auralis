@@ -128,7 +128,7 @@ export const ITEMS = {
   stumpSeat: { name: 'Tree stump', w: 1, h: 1, price: 11, solid: true, act: 'sit', shelf: 'cozy' },
   clubChair: { name: 'Club chair', w: 1, h: 1, price: 45, solid: true, colors: 'wood', act: 'sit', shelf: 'cozy' },
   ottoman: { name: 'Ottoman', w: 1, h: 1, price: 15, solid: true, colors: 'pastel', act: 'sit', shelf: 'cozy' },
-  bunkBed: { name: 'Bunk bed', w: 2, h: 3, price: 90, solid: true, colors: 'pastel', act: 'sleep', shelf: 'bedroom' },
+  bunkBed: { name: 'Bunk bed', w: 3, h: 1, price: 90, solid: true, colors: 'pastel', looks: ['Wood', 'White'], act: 'sleep', shelf: 'bedroom' }, // drawn from the side: two beds stacked
   singleBed: { name: 'Single bed', w: 1, h: 2, price: 35, solid: true, colors: 'pastel', act: 'sleep', shelf: 'bedroom' },
   daybed: { name: 'Daybed', w: 2, h: 1, price: 55, solid: true, colors: 'pastel', act: 'sleep', shelf: 'bedroom' },
   cloudBed: { name: 'Cloud bed', w: 2, h: 2, price: 105, solid: true, colors: 'pastel', act: 'sleep', shelf: 'bedroom' },
@@ -238,6 +238,12 @@ export const ITEMS = {
   speedBag: { name: 'Speed bag', w: 1, h: 1, price: 40, solid: true, act: 'punch', shelf: 'fitness' },
   climbingWall: { name: 'Climbing wall', w: 2, h: 1, price: 165, solid: true, act: 'lift', shelf: 'fitness' },
   elliptical: { name: 'Elliptical', w: 1, h: 1, price: 105, solid: true, act: 'run', shelf: 'fitness' },
+  resistanceBands: { name: 'Resistance tube', w: 1, h: 1, price: 14, solid: false, colors: 'pastel', act: 'band', shelf: 'fitness' },
+  tubeLight: { name: 'Light tube (blue)', w: 1, h: 1, price: 10, solid: true, act: 'band', shelf: 'fitness' },
+  tubeMedium: { name: 'Medium tube (red)', w: 1, h: 1, price: 15, solid: true, act: 'band', shelf: 'fitness' },
+  tubeHeavy: { name: 'Heavy tube (green)', w: 1, h: 1, price: 20, solid: true, act: 'band', shelf: 'fitness' },
+  tubeXHeavy: { name: 'Extra-heavy tube (black)', w: 1, h: 1, price: 25, solid: true, act: 'band', shelf: 'fitness' },
+  tubeSet: { name: 'Tube set (all 5)', w: 1, h: 1, price: 60, solid: true, act: 'band', shelf: 'fitness' },
   hulaHoop: { name: 'Hula hoop', w: 1, h: 1, price: 9, solid: true, act: 'stretch', shelf: 'fitness' },
   medicineBalls: { name: 'Medicine balls', w: 1, h: 1, price: 30, solid: true, act: 'lift', shelf: 'fitness' },
   boxingDummy: { name: 'Boxing dummy', w: 1, h: 1, price: 90, solid: true, act: 'punch', shelf: 'fitness' },
@@ -274,7 +280,7 @@ export const ITEMS = {
   sleigh: { name: 'Sleigh', w: 2, h: 1, price: 115, solid: true, colors: 'pastel', act: 'sit', shelf: 'seasonal' },
   reindeer: { name: 'Reindeer plush', w: 1, h: 1, price: 35, solid: true, use: 'hug', shelf: 'seasonal' },
   // festivals (see EVENTS below for when each can be bought)
-  rangoli: { name: 'Rangoli', w: 2, h: 2, price: 20, solid: false, shelf: 'seasonal' },
+  rangoli: { name: 'Rangoli', w: 2, h: 2, price: 20, solid: false, shelf: 'seasonal', looks: ['Classic', 'Lotus', 'Star burst', 'Flower ring', 'Diya'] },
   skyLantern: { name: 'Akash kandil', w: 1, h: 1, price: 25, solid: true, use: 'admire', shelf: 'seasonal' },
   mithaiBox: { name: 'Mithai box', w: 1, h: 1, price: 9, solid: false, top: true, shelf: 'seasonal' },
   sparklers: { name: 'Sparkler bucket', w: 1, h: 1, price: 11, solid: true, use: 'admire', shelf: 'seasonal' },
@@ -342,6 +348,30 @@ const FIRST_ITEMS = {
   seasonal: ['pumpkin', 'christmasTree', 'snowman'],
 };
 for (const [shelf, keys] of Object.entries(FIRST_ITEMS)) for (const k of keys) ITEMS[k].shelf = shelf;
+
+// Every style of a piece is sold as its own item, at the original's price: `${item}_${s}` (style s of item; style 0 is
+// the item itself). In a room a piece is still stored as { item, s }, so drawing and everything a piece does is unchanged;
+// only the shop, storage and placing see the styled items. A placed piece in a style goes back to storage as that style's
+// item, so pieces styled before the split simply become the new item.
+export const STYLE_OF = {};
+for (const [k, it] of Object.entries({ ...ITEMS })) {
+  if (!it.looks) continue;
+  const noun = /^[A-Z][a-z]/.test(it.name) ? it.name[0].toLowerCase() + it.name.slice(1) : it.name; // 'TV stand' stays as it is
+  it.looks.forEach((look, s) => {
+    if (!s) return;
+    const last = look.toLowerCase().split(' ').pop(), lower = noun.toLowerCase();
+    const name = lower.includes(last) || last.includes(lower.split(' ').pop()) ? look : `${look} ${noun}`;
+    const { looks: _l, ...rest } = it;
+    ITEMS[`${k}_${s}`] = { ...rest, name };
+    STYLE_OF[`${k}_${s}`] = [k, s];
+  });
+  it.styles = it.looks;
+  delete it.looks;
+}
+/** [the item a piece is stored as, its style] for a shop/storage item. */
+export const styleOf = (k) => STYLE_OF[k] ?? [k, 0];
+/** The shop/storage item for a placed piece: its style's own item. */
+export const styledItem = (item, s) => (s && ITEMS[`${item}_${s}`] ? `${item}_${s}` : item);
 ITEMS.giftBox.shelf = 'decor'; // sending gifts works all year, so the box is always for sale
 
 // Festivals: from `before` days ahead to `after` days after the main day, the festival's items lead the Seasonal shelf
@@ -757,18 +787,18 @@ export const STORAGE = new Set([
 ]);
 // Everything else that stands on the floor: pieces two tiles wide get side views; one-tile pieces turn front to back.
 export const DECOR = new Set([
-  'lamp', 'globe', 'mirror', 'fireplace', 'aquarium', 'standingFan', 'grandClock', 'radiator', 'whiteboard', 'dressingScreen', 'telescope',
+  'lamp', 'projector', 'globe', 'mirror', 'fireplace', 'aquarium', 'standingFan', 'grandClock', 'radiator', 'whiteboard', 'dressingScreen', 'telescope',
   'easel', 'speaker', 'recordPlayer', 'piano', 'synth', 'guitar', 'cello', 'drumKit', 'djDeck', 'arcade', 'trampoline', 'ballPit', 'discoBall',
   'gymBall', 'dumbbells', 'punchingBag', 'exerciseBike', 'treadmill', 'climbingWall', 'medicineBalls', 'plant', 'cactus', 'sunflower', 'palm',
   'tulips', 'fig', 'bonsai', 'bathtub', 'toilet', 'vanity', 'towelRack',
 ]);
 const NO_BACK = new Set(['dresser', 'wardrobe', 'fireplace', 'radiator']);
 const BED_ADJACENT = new Set([
-  'bed', 'singleBed', 'bunkBed', 'daybed', 'cloudBed', 'petBed', 'hammock',
+  'bed', 'singleBed', 'daybed', 'cloudBed', 'petBed', 'hammock',
   'nightstand', 'bedsideLamp', 'alarmClock', 'blanketLadder',
 ]);
 export const canRotate = (item) => {
-  if (!item) return false;
+  if (!item || item === 'bunkBed') return false; // a bunk bed is drawn from the side, so it stays facing the room
   if (BED_ADJACENT.has(item) || SEATS.has(item) || TABLES.has(item) || STORAGE.has(item) || DECOR.has(item)) return true;
   const it = ITEMS[item];
   if (!it) return false;

@@ -200,7 +200,7 @@ test('festivals: Easter, windows across New Year', () => {
 test('turning: bed, bed-adjacent furniture and rugs rotate, sideways swaps the footprint', () => {
   assert.equal(canRotate('bed'), true);
   assert.equal(canRotate('singleBed'), true);
-  assert.equal(canRotate('bunkBed'), true);
+  assert.equal(canRotate('bunkBed'), false); // drawn from the side
   assert.equal(canRotate('daybed'), true);
   assert.equal(canRotate('cloudBed'), true);
   assert.equal(canRotate('petBed'), true);
