@@ -514,3 +514,15 @@ test('a pet favours the guest it has bonded with most', () => {
   assert.equal(favouriteGuest(pet, (id) => id !== 'cat'), 'ann');
   assert.equal(favouriteGuest(pet, () => false), null);
 });
+
+test('orderSlots follows the saved order and keeps unnamed rooms after it', async () => {
+  const { orderSlots } = await import('./game.js');
+  const s = (id, ri) => ({ m: { id }, ri });
+  const slots = [s('a', 0), s('a', 1), s('b', 0), s('c', 0)];
+  const keys = (list) => list.map((x) => `${x.m.id}:${x.ri}`);
+  assert.deepEqual(keys(orderSlots(slots, [])), ['a:0', 'a:1', 'b:0', 'c:0']);
+  assert.deepEqual(keys(orderSlots(slots, ['b:0', 'a:0', 'gone:0'])), ['b:0', 'a:0', 'a:1', 'c:0']);
+  // a room just bought joins its owner's block, wherever that block is
+  assert.deepEqual(keys(orderSlots(slots, ['a:1', 'a:0', 'c:0', 'b:0'])), ['a:1', 'a:0', 'c:0', 'b:0']);
+  assert.deepEqual(keys(orderSlots([...slots, s('a', 2)], ['b:0', 'a:1', 'a:0', 'c:0'])), ['b:0', 'a:1', 'a:0', 'a:2', 'c:0']);
+});

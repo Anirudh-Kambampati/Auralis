@@ -704,6 +704,20 @@ const CORNER = 2; // tiles of wall kept at each end of an opening between rows
 // so neighbours read as one big space, split only where the floors change; the back wall above it stays.
 // Between rows, the wall band (the bottom wall above, the back wall below) opens wherever the floors overlap, except
 // CORNER tiles of wall at each end, so a lower room still shows its wallpaper.
+// The house's rooms in the order its members arranged them: `order` lists slot keys (`${playerId}:${roomIndex}`).
+// A room the order does not name (one just bought) goes right after its owner's other rooms, so a member's rooms
+// stay together; a member the order does not name at all (a new housemate) comes after everyone named.
+export function orderSlots(slots, order = []) {
+  const at = new Map(order.map((k, i) => [k, i]));
+  const last = new Map();
+  for (const s of slots) {
+    const r = at.get(`${s.m.id}:${s.ri}`);
+    if (r !== undefined) last.set(s.m.id, Math.max(last.get(s.m.id) ?? -1, r));
+  }
+  const rank = (s, i) => at.get(`${s.m.id}:${s.ri}`) ?? (last.has(s.m.id) ? last.get(s.m.id) + (1 + s.ri) / 1000 : order.length + i);
+  return slots.map((s, i) => [rank(s, i), s]).sort((x, y) => x[0] - y[0]).map(([, s]) => s);
+}
+
 export function buildGrid(rooms) {
   const sizes = rooms.map(roomSize);
   const origins = [];
