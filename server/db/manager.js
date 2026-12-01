@@ -64,6 +64,9 @@ export function createFailoverManager({
   let lock = null;
   let lastError = null;
 
+  function loadState() {
+  blocked = false;
+  lastError = null;
   try {
     persisted = stateStore.load();
     state = persisted.state;
@@ -81,6 +84,10 @@ export function createFailoverManager({
     activeProvider = persisted.activeProvider;
     logger.error?.(`failover state is unusable: ${lastError}`);
   }
+  }
+  // A bucket-kept state is read at boot, before anything else: until then the manager stays closed.
+  if (stateStore.preload) { blocked = true; persisted = { state: DB_STATE.PRIMARY_NEON, activeProvider: 'neon', generation: 0 }; state = persisted.state; activeProvider = 'neon'; }
+  else loadState();
 
   const urlFor = (provider) => (provider === 'supabase' ? config.fallbackUrl : config.primaryUrl);
 
@@ -124,6 +131,7 @@ export function createFailoverManager({
     state = provider === 'supabase' ? DB_STATE.ACTIVE_SUPABASE : DB_STATE.PRIMARY_NEON;
     if (previous) await Promise.resolve(previous.close?.()).catch(() => {});
     persist({ interrupted: false });
+    if (stateStore.flush && !(await stateStore.flush())) logger.error?.('[database] the switch is live but the bucket did not take its state: a restart would stop writes until an operator resolves it');
     onSwitched({ store: next, provider });
     return next;
   }
@@ -145,6 +153,11 @@ export function createFailoverManager({
   }
 
   async function bootstrap() {
+    if (stateStore.preload) {
+      // Unreachable bucket: fail the boot (it is retried) rather than run without knowing which database is in charge.
+      await stateStore.preload();
+      loadState();
+    }
     if (blocked) {
       // Read-only boot from the provider the state names, so operators can see the data and decide.
       store = await openStore(urlFor(activeProvider), activeProvider);
@@ -166,6 +179,8 @@ export function createFailoverManager({
   async function failover(reason = 'manual', { auto = false } = {}) {
     return withLock('failover', async () => {
       if (blocked) return { ok: false, error: 'blocked: a previous switch was interrupted', requiresManual: true };
+      // Without a state file a switch would be forgotten on the next restart, which would then boot on the old database.
+      if (!stateStore.durable) return { ok: false, error: 'failover is off: there is nowhere to remember a switch across restarts (set BACKUP_S3_BUCKET, DATABASE_STATE_FILE or BACKUP_STORAGE_PATH)' };
       if (activeProvider === 'supabase') return { ok: false, error: 'supabase is already active', state };
       if (!config.fallbackUrl) return { ok: false, error: 'SUPABASE_DATABASE_URL is not configured', state };
 

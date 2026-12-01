@@ -273,3 +273,26 @@ test('with no usable backup at all, failover refuses rather than opening an empt
   assert.equal(h.manager.activeProvider, 'neon');
   assert.equal(h.opened.length, 1, 'no fallback store was opened');
 });
+
+test('a bucket-kept state survives a restart: a switch to supabase is remembered', async () => {
+  const { createBucketStateStore, DB_STATE } = await import('./state.js');
+  const objects = new Map();
+  const bucket = {
+    async head(k) { return objects.has(k) ? { key: k } : null; },
+    async get(k) { return objects.get(k); },
+    async put(k, b) { objects.set(k, b); },
+  };
+  const first = createBucketStateStore({ storage: bucket, logger: {} });
+  assert.equal((await first.preload()).activeProvider, 'neon'); // nothing kept yet: the primary
+  first.save({ state: DB_STATE.ACTIVE_SUPABASE, activeProvider: 'supabase' });
+  assert.equal(await first.flush(), true);
+  const restarted = createBucketStateStore({ storage: bucket, logger: {} });
+  await restarted.preload();
+  assert.equal(restarted.load().activeProvider, 'supabase');
+  // a switch caught half-way is reported as interrupted, so writes stay stopped until a person decides
+  restarted.save({ state: DB_STATE.RESTORING_SUPABASE });
+  await restarted.flush();
+  const again = createBucketStateStore({ storage: bucket, logger: {} });
+  await again.preload();
+  assert.equal(again.load().interrupted, true);
+});

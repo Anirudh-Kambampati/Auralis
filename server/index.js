@@ -1,4 +1,6 @@
 import http from 'node:http';
+import net from 'node:net';
+import dns from 'node:dns';
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
@@ -63,10 +65,28 @@ const dbRuntime = await createDbRuntime({
   // The in-memory world is the same object across a switch, so every reference to `db` stays valid.
   onSwitched: ({ store: next }) => { store = next; },
 });
-if (dbRuntime.enabled) store = await dbRuntime.bootstrap();
+// Connecting to the database at boot. Render has no IPv6 route, and Node tries each of the database's addresses for
+// only 250 ms before moving on, so one slow handshake (a busy network, a waking database) failed every address and
+// crashed the boot. IPv4 goes first and each address gets 2 s; and a boot that still cannot connect tries again a
+// few times, a little longer each time, before giving up.
+dns.setDefaultResultOrder('ipv4first');
+net.setDefaultAutoSelectFamilyAttemptTimeout(2000);
+async function bootRetry(open, tries = 5) {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return await open();
+    } catch (err) {
+      if (attempt >= tries) throw err;
+      const wait = attempt * 3000;
+      console.error(`database not reachable at boot (try ${attempt} of ${tries}: ${err.code ?? err.message}); trying again in ${wait / 1000}s`);
+      await new Promise((r) => setTimeout(r, wait));
+    }
+  }
+}
+if (dbRuntime.enabled) store = await bootRetry(() => dbRuntime.bootstrap());
 else {
   store = process.env.DATABASE_URL
-    ? await openPgStore(process.env.DATABASE_URL, legacy, { lazy: LAZY_PLAYERS })
+    ? await bootRetry(() => openPgStore(process.env.DATABASE_URL, legacy, { lazy: LAZY_PLAYERS }))
     : openStore(process.env.DB_FILE || path.join(root, 'auralis.db'), legacy, { lazy: LAZY_PLAYERS });
 }
 console.log(`Storage: ${process.env.DATABASE_URL ? 'Postgres (DATABASE_URL)' : 'local SQLite'}; files: ${files ? 'Neon Object Storage' : 'off'}${LAZY_PLAYERS ? '; players loaded on demand' : ''}${dbRuntime.enabled ? `; failover: ${dbRuntime.manager.state}` : ''}`);
@@ -811,7 +831,7 @@ function broadcastHouseNow(code, full = false, only = null) {
   // now lets clients work out how far a playing video has got without trusting their own clocks.
   const house = {
     code, owner: h.owner ?? null, ownerName: db.players[h.owner]?.name ?? null,
-    events: h.events ?? [], announcements: h.announcements ?? [], watch: w ? { ...w, now: Date.now(), scope: 'house' } : null,
+    events: h.events ?? [], announcements: h.announcements ?? [], order: h.order ?? [], watch: w ? { ...w, now: Date.now(), scope: 'house' } : null,
   };
   for (const id of only ? [only] : h.members) {
     const ws = sockets.get(id);
