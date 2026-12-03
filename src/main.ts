@@ -23,7 +23,7 @@ import { chart, streak, rangeTitle, shift, hm, RANGES } from '../shared/stats.js
 import './style.css';
 
 type Furniture = { item: string; x: number; y: number; v?: number; s?: number; flip?: boolean; rot?: number; wateredAt?: number; off?: boolean; col?: string };
-type Room = { wallpaper: string; floor: string; pattern?: string; floorStyle?: string; level?: number; curtains?: boolean; wallColor?: string; floorColor?: string; furniture: Furniture[]; r?: string };
+type Room = { wallpaper: string; floor: string; pattern?: string; floorStyle?: string; level?: number; curtains?: boolean; wallColor?: string; floorColor?: string; furniture: Furniture[]; r?: string; hidden?: boolean }; // hidden: folded out of the house, kept whole
 type Member = {
   id: string; name: string; look: Look; rooms: Room[]; focus: Focus | null;
   totalMinutes: number; online: boolean; pos: { room?: string; x: number; y: number } | null; pets: { kind: string; name?: string; coat?: number; acc?: string; away?: boolean; follow?: boolean; bond?: number; myBond?: number; fav?: string | null; sofa?: { owner: string; r: number; index: number; pats: number } }[]; fedAt?: number;
@@ -122,6 +122,7 @@ let statsAnchor = Date.now();
 let boardScope = 'house', boardPeriod = 'week', boardMetric = 'minutes';
 let board: Board | null = null;
 let grid = buildGrid([]);
+let lastLayout = ''; // the house's shape at the last state: rooms moving under a pet invalidate where it stands
 let petSpots: { x: number; y: number }[][] = []; // walkable floor tiles per room, for pets to wander
 let petSun: { x: number; y: number; act: string }[][] = []; // floor under each window, where a sunbath happens
 let petNear: number[][] = []; // per room: the rooms its pets can walk into (through an opening or doorway)
@@ -420,9 +421,17 @@ function onMessage(m: any) {
     syncWatch((m.me?.watch ?? m.house.watch ?? null) as Watch, myId, send);
     noteNewDms();
     renderBell();
-    slots = orderSlots(members.flatMap((mem) => mem.rooms.map((room, ri) => ({ m: mem, room, ri }))), m.house.order ?? []);
-    if (editRoom >= (myMember()?.rooms.length ?? 1)) editRoom = 0;
+    // A hidden room is still one of its owner's rooms — it keeps its index and its furniture — it is just not
+    // part of the house anyone draws. So the index travels with the room and nothing else has to renumber.
+    slots = orderSlots(members.flatMap((mem) => mem.rooms.map((room, ri) => ({ m: mem, room, ri })).filter(({ room }) => !room.hidden)), m.house.order ?? []);
+    if (editRoom >= (myMember()?.rooms.length ?? 1)) { editRoom = 0; moving = null; placing = null; }
     grid = buildGrid(slots.map((x) => x.room));
+    // Pets remember absolute tiles — the bed they nap on, a chair, a patch of sun. When the house moves under them
+    // (someone joins or leaves, a room is grown, sold or hidden) those tiles mean something else, and a pet walking
+    // from its old spot can find no route to its bed: it waits out there, off the house, for good. A changed layout
+    // drops the lot and every pet picks up from its own wander again.
+    const layout = `${houseCode}|${slots.map((s, i) => { const o = grid.origins[i], z = grid.sizes[i]; return `${s.m.id}:${s.ri}@${o.x},${o.y},${z.w}x${z.h}`; }).join('|')}`;
+    if (layout !== lastLayout) { lastLayout = layout; petFx.clear(); petSeat.clear(); petSunAt.clear(); petPaths.clear(); }
     // Someone joined, left or grew their room, so rooms may sit elsewhere in the grid now:
     // move everyone along with the room they were standing in.
     for (const [id, a] of avatars) {
@@ -432,11 +441,13 @@ function onMessage(m: any) {
       if (was < 0) continue;
       const key = oldSlots[was];
       const now = slots.findIndex((x) => `${x.m.id}:${x.ri}` === key);
-      if (now < 0) { // the room was sold: whoever stood in it waits in its owner's first room
+      if (now < 0) { // the room was sold, hidden, or its owner left: wait in the owner's first room on show
         const ownerId = key.slice(0, key.indexOf(':'));
-        const home = slots.findIndex((x) => x.m.id === ownerId && x.ri === 0);
-        if (home < 0) continue;
-        const o = grid.origins[home], s = grid.sizes[home];
+        const home = slots.findIndex((x) => x.m.id === ownerId);
+        // The owner is not here any more (they left the house): stand in the first room there is, never outside.
+        const to = home >= 0 ? home : 0;
+        if (!slots.length) continue;
+        const o = grid.origins[to], s = grid.sizes[to];
         a.x = a.tx = o.x + (s.w >> 1); a.y = a.ty = o.y + (s.h >> 1);
         if (id === myId) { path = []; seat = null; sendPos(a.tx, a.ty); }
         continue;
@@ -1867,6 +1878,7 @@ function render(t: number, dt: number) {
   spotifyTile = null;
   type PetNow = { m: Member; p: Member['pets'][number]; slot: number; seed: number; room: number; pos: ReturnType<typeof petPos>; goal?: { x: number; y: number }; act?: string; run?: boolean };
   const pets: PetNow[] = [];
+  const petHome = new Set<string>(); // members whose pets have been placed this frame
   slots.forEach(({ m, room, ri }, i) => {
     const o = grid.origins[i];
     room.furniture.forEach((f, idx) => {
@@ -1906,11 +1918,16 @@ function render(t: number, dt: number) {
       else if (!it.solid) draw();
       else sprites.push({ y: o.y + f.y + fp.h - 0.5, draw });
     });
-    if (ri === 0) m.pets?.forEach((p, slot) => { // pets live in their owner's first room
-      if (!petSpots[i]?.length || p.away || !(p.kind in PETS)) return; // switched off in the You panel, or a retired kind (the axolotl)
-      const seed = seedOf(m.id, slot);
-      pets.push({ m, p, slot, seed, room: i, pos: petPos(seed, now, areas, i, petNear[i], petRoute) });
-    });
+    // Pets belong to their owner's first room on show — a hidden first room sends them to the next one — and the
+    // first slot a member's rooms appear at is that room.
+    if (m.pets?.length && !petHome.has(m.id)) {
+      petHome.add(m.id);
+      if (petSpots[i]?.length) m.pets.forEach((p, slot) => {
+        if (p.away || !(p.kind in PETS)) return; // switched off in the You panel, or a retired kind (the axolotl)
+        const seed = seedOf(m.id, slot);
+        pets.push({ m, p, slot, seed, room: i, pos: petPos(seed, now, areas, i, petNear[i], petRoute) });
+      });
+    }
   });
   // Breadcrumbs of where each person walked, so a following pet can walk the same path behind them.
   for (const m of members) {
@@ -1963,8 +1980,11 @@ function render(t: number, dt: number) {
       petSofaToasted.delete(key);
       toast(`🐾 ${petName(p)} got up from its nap.`);
     }
-    if (sunning && sunning.until <= now) petSunAt.delete(key);
-    if (seat && seat.until <= now) petSeat.delete(key);
+    // A seat or a sun patch is an absolute tile: once the furniture moves or the tile is no longer floor, the pet
+    // would walk at a spot it cannot stand on and wait there, so the spot ends with the tile.
+    const standable = (at: { x: number; y: number }) => walkable(grid.at(at.x, at.y)) || acts.has(tileKey(at.x, at.y));
+    if (sunning && (sunning.until <= now || !standable(sunning))) petSunAt.delete(key);
+    if (seat && (seat.until <= now || !standable(seat))) petSeat.delete(key);
     if (!x.goal && seat && seat.until > now) { x.goal = { x: seat.x, y: seat.y }; x.act = 'chair'; }
     else if (!x.goal && sunning && sunning.until > now) { x.goal = { x: sunning.x, y: sunning.y }; x.act = 'sun'; }
     else if (!x.goal && fe && fa < 4500) x.goal = fa < 2000 || !by ? fe : { x: by.x + side, y: by.y + back };
@@ -2824,12 +2844,22 @@ function shopBody(mine: Member) {
       return `<div class="card room-card"><b>${['Cozy', 'Roomy', 'Spacious', 'Grand'][i]}</b>
         <div class="room-mini" style="--w:${s.w};--h:${s.h}"></div><small>${s.w} × ${s.h} tiles</small>${state}</div>`;
     }).join('') + next;
+    // One room always stays on show, because a player with none has nowhere to stand: that is the only thing the
+    // room's own switch and its sale both refuse.
+    const shown = mine.rooms.filter((room) => !room.hidden).length;
     const sold = mine.rooms[editRoom];
+    const canSell = !!sold && (!!sold.hidden || shown > 1);
     const drop = editRoom > 0 && sold ? `<div class="card room-card"><b>Sell Room ${editRoom + 1}</b>
         <div class="room-mini" style="--w:${roomSize(sold).w};--h:${roomSize(sold).h}"></div>
-        <small>Full price back, and everything in it returns to your Storage.</small>
-        <button class="danger" data-act="sellroom">${coin()} ${ROOM_COST[editRoom]} back</button></div>` : '';
-    shelf = roomPicker(mine) + shelf + drop;
+        <small>${canSell ? 'Full price back, and everything in it returns to your Storage.' : 'Your other rooms are folded away: show one before selling the last room on show.'}</small>
+        <button class="danger" data-act="sellroom" ${canSell ? '' : 'disabled'}>${coin()} ${ROOM_COST[editRoom]} back</button></div>` : '';
+    // The room's own switch: folding it away is not a sale, so it sits here beside the picker rather than at the
+    // end with the sell.
+    const fold = sold ? `<div class="card room-card"><b>${sold.hidden ? `Show Room ${editRoom + 1}` : `Hide Room ${editRoom + 1}`}</b>
+        <div class="room-mini" style="--w:${roomSize(sold).w};--h:${roomSize(sold).h}"></div>
+        <small>${sold.hidden ? 'It goes back into the house exactly where it was, furniture and all.' : shown > 1 ? 'Nothing is sold: it folds out of the house for everyone until you show it again.' : 'The house keeps at least one of your rooms on show. Buy another one to fold this one away.'}</small>
+        ${sold.hidden ? '<button data-act="showroom">Show it</button>' : `<button class="off" data-act="hideto" data-v="${editRoom}" ${shown > 1 ? '' : 'disabled'}>Hide it</button>`}</div>` : '';
+    shelf = roomPicker(mine) + shelf + fold + drop;
   }
   const note = me.discount && tab.items ? '<p class="hint">🎉 10% off your next buy, for finishing a house to-do together.</p>'
     : tab.id === 'seasonal' ? festivalNote()
@@ -2842,11 +2872,15 @@ function shopBody(mine: Member) {
   return `<div class="shop"><nav class="rail">${rail}</nav><div class="shelf">${note}<div class="grid">${shelf}</div></div></div>`;
 }
 
-// Chips to choose which of my rooms Decorate and the room shop work on.
-const roomPicker = (mine: Member) => mine.rooms.length < 2 ? '' : `<div class="row room-pick">${mine.rooms.map((_, ri) =>
-  `<button class="${ri === editRoom ? 'on' : 'off'}" data-act="editroom" data-v="${ri}">Room ${ri + 1}</button>`).join('')}</div>`;
+// Chips to choose which of my rooms the room shop and Decorate work on. A hidden room is still listed: the shop
+// is where it is brought back.
+const roomPicker = (mine: Member) => mine.rooms.length < 2 ? '' : `<div class="row room-pick">${mine.rooms.map((room, ri) =>
+  `<button class="${ri === editRoom ? 'on' : 'off'}" data-act="editroom" data-v="${ri}">Room ${ri + 1}${room.hidden ? ' · hidden' : ''}</button>`).join('')}</div>`;
 
 function decorateBody(mine: Member) {
+  // A hidden room is not in the house, so there is nothing to see or tap: Decorate works on a room that is on
+  // show (the Room shop is where a hidden one is brought back).
+  if (mine.rooms[editRoom]?.hidden) { editRoom = Math.max(0, mine.rooms.findIndex((room) => !room.hidden)); moving = null; placing = null; }
   const inv = Object.entries(me.inventory).filter(([k, n]) => n > 0 && ITEMS[k as ItemKey]);
   const sel = moving !== null ? myRoom()!.furniture[moving] : null;
   if (!sel) moving = null;
@@ -3039,7 +3073,7 @@ function panelBody(mine: Member) {
     <div class="code-big">${houseCode}</div>
     <div class="center"><button class="off" data-act="copy">Copy code</button></div>`}
     <h3>Housemates</h3>${members.length > 1 ? '<p class="hint">Drag ⠿ to reorder: the house lays out its rooms in this order, for everyone.</p>' : ''}
-    <ul class="members" id="memberOrder">${orderedMembers().map((m) => `<li data-id="${m.id}">${members.length > 1 ? '<span class="drag-handle" aria-label="Drag to reorder">⠿</span>' : ''}<span class="dot${m.online ? ' on' : ''}"></span>${esc(m.name)}${m.id === myId ? ' (you)' : ''}${m.focus ? '<span class="tag">📖 studying</span>' : ''}${m.id !== myId ? `${gifting ? `<button data-act="gift" data-v="${m.id}" title="Send ${esc(m.name)} the ${esc(gifting.kind === 'crafted' ? (ITEMS[me.crafted?.[gifting.index]?.item as ItemKey]?.name ?? 'piece') : ITEMS[gifting.item as ItemKey].name)}">🎁</button>` : `<button class="off small" data-act="gift" data-v="${m.id}" title="Send ${esc(m.name)} ${GIFT_COINS} coins">🎁 ${GIFT_COINS}</button>`}<button class="off small" data-act="noteto" data-v="${m.id}" aria-label="Leave ${esc(m.name)} a note">✉️</button>` : ''}${!away && m.id !== myId ? `<button class="off small" data-act="kick" data-v="${m.id}">Remove</button>` : ''}${m.id === myId ? myRoomsOrder() : ''}</li>`).join('')}</ul>
+    <ul class="members" id="memberOrder">${orderedMembers().map((m) => `<li data-id="${m.id}">${members.length > 1 ? '<span class="drag-handle" aria-label="Drag to reorder">⠿</span>' : ''}<span class="dot${m.online ? ' on' : ''}"></span><span class="who">${esc(m.name)}${m.id === myId ? ' (you)' : ''}</span>${m.focus ? '<span class="tag">📖 studying</span>' : ''}${m.id !== myId ? `<span class="acts">${gifting ? `<button class="off small" data-act="gift" data-v="${m.id}" title="Send ${esc(m.name)} the ${esc(gifting.kind === 'crafted' ? (ITEMS[me.crafted?.[gifting.index]?.item as ItemKey]?.name ?? 'piece') : ITEMS[gifting.item as ItemKey].name)}">🎁</button>` : `<button class="off small" data-act="gift" data-v="${m.id}" title="Send ${esc(m.name)} ${GIFT_COINS} coins">🎁 ${GIFT_COINS}</button>`}<button class="off small" data-act="noteto" data-v="${m.id}" aria-label="Leave ${esc(m.name)} a note">✉️</button>${!away ? `<button class="off small" data-act="kick" data-v="${m.id}">Remove</button>` : ''}</span>` : ''}${m.id === myId ? myRoomsOrder() : ''}</li>`).join('')}</ul>
     ${noteTo && members.some((m) => m.id === noteTo) ? `<h3>Note for ${esc(members.find((m) => m.id === noteTo)!.name)}'s desk</h3>
     <div class="row"><input id="noteText" maxlength="140" placeholder="Good luck on the exam!"><button data-act="sendnote">Leave note</button></div>` : ''}
     <h3>Join a friend</h3>
@@ -3250,6 +3284,14 @@ panel.addEventListener('click', (e) => {
     case 'adopt': send({ t: 'adopt', kind: v }); toast(`${petIcon(v)} Welcome home, <b>${PETS[v as PetKey].name}</b>!`, 'reward'); break;
     case 'addroom': send({ t: 'add_room' }); editRoom = mine.rooms.length; toast('A new room! Find it next to your others.', 'reward'); break;
     case 'editroom': editRoom = Number(v); moving = null; placing = null; renderPanel(); break;
+    case 'hideto': { // fold a room out of the house: it keeps its furniture and its place, nothing is sold
+      const ri = Number(v);
+      if (!myMember()?.rooms[ri]) return;
+      send({ t: 'hide_room', r: ri, hidden: true });
+      toast(`Room ${ri + 1} is folded away. Nothing was sold — <b>Show it</b> puts it back.`);
+      break;
+    }
+    case 'showroom': send({ t: 'hide_room', r: editRoom, hidden: false }); toast(`Room ${editRoom + 1} is back in the house.`); break;
     case 'expand': send({ t: 'expand', r: editRoom }); toast('Your room just got bigger!', 'reward'); break;
     case 'sellroom': { // two taps: the room and its decor go, and the pieces land in Decorate
       const back = `${coin()} ${ROOM_COST[editRoom]} back`;

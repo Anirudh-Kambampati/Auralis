@@ -137,6 +137,7 @@ export interface Room {
   r?: string;
   wallpaper: string;
   floor: string;
+  hidden?: boolean; // folded out of the house for everyone; it keeps its furniture and its place in `rooms`
   pattern?: string;
   floorStyle?: string;
   level?: number;
@@ -432,6 +433,7 @@ export interface ClientMessages {
   snapshot: { t: 'snapshot' };
   // Room furniture
   sell_room: { t: 'sell_room'; r: number };
+  hide_room: { t: 'hide_room'; r: number; hidden: boolean };
   place: { t: 'place'; item: string; room: number; x: number; y: number; rot?: number; flip?: boolean; v?: number; s?: number; crafted?: boolean };
   move: { t: 'move'; item: string; room: number; x: number; y: number; rot?: number; flip?: boolean };
   remove: { t: 'remove'; item: string; room: number; x: number; y: number };

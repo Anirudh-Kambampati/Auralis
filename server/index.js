@@ -14,7 +14,7 @@ import { files, isPng, isJpeg } from './files.js';
 import { roomsFor, forgetRooms } from './rooms.js';
 import { addConnector, connectorView, hideEvent, leetcodeTask, removeConnector, spotifyAllowed, spotifyAuthUrl, spotifyConfigured, spotifyControl, spotifyExchange, syncDue, syncPlayer } from './connectors.js';
 import { focus as focusHandlers, chat as chatHandlers } from './handlers.js';
-import { world as worldHandlers } from './world.js';
+import { wakeNaps, world as worldHandlers } from './world.js';
 import { social as socialHandlers } from './social.js';
 import { createDbRuntime } from './db/index.js';
 import {
@@ -194,7 +194,9 @@ const isFriend = (x, y) => friends.get(pairKey(x, y))?.status === 'accepted';
 const visitAsks = new Set();
 const sentSessions = new Map(); // playerId -> how many sessions their client has
 // Players used to have one `room`; now they have `rooms`, the first being the original.
-for (const p of Object.values(db.players)) if (!p.__stub && !p.rooms) { p.rooms = [p.room ?? newRoom()]; delete p.room; }
+// Every player owns at least one room, whatever a save from an older build says: a hidden room can never be the last
+// one on show, so this is the one place a missing or empty list is filled in rather than left with nowhere to stand.
+for (const p of Object.values(db.players)) if (!p.__stub && !p.rooms?.length) { p.rooms = [p.room ?? newRoom()]; delete p.room; }
 // Plants placed before watering existed start out freshly watered.
 for (const p of Object.values(db.players)) { if (p.__stub) continue; for (const r of p.rooms) for (const f of r.furniture) if (isPlant(f.item)) f.wateredAt ??= Date.now(); }
 // Already rotated old objects only face forward now (except for bed).
@@ -537,6 +539,7 @@ function goHome(p) {
   const h = db.houses[p.home];
   if (!h.members.includes(p.id)) h.members.push(p.id);
   p.house = p.home;
+  wakeNaps(db, p); // a nap on a bed in the house we just left is over
 }
 
 // Houses you've visited, newest first, so you can go back with one click.
@@ -562,6 +565,8 @@ function leaveHouse(p) {
   if (!h.members.length && !h.owner) { delete db.houses[h.code]; store.deleteHouse(h.code); }
   else { settleTodos(h); broadcastHouse(h.code); }
   p.house = null;
+  // Anyone whose pet was asleep on this player's bed gets up: the bed has left the house.
+  for (const id of h.members) wakeNaps(db, db.players[id]);
 }
 
 // "Everyone" to-dos are done once everybody in the house right now has ticked them. The first time one is finished
@@ -1010,7 +1015,7 @@ async function handle(p, m) {
     craftedPrice, db, discounted, dmThread,
     dmWatches, endDmWatch, ensureHome, findMsg,
     focusEnd, focusReward, focusStart, friendList,
-    friends, goHome, groupWatches, handle,
+    friends, goHome, groupWatches, handle, wakeNaps,
     has, houseDmWatch, houseGroupWatch, houseTodos, inbox,
     isFocusLength, isFriend, isPlant, lastChat,
     lastCheer, lastDm, lastInvite, leaveHouse,
