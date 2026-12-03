@@ -9,7 +9,7 @@
 
 import { MAX_NOTES } from '../shared/game.js';
 
-export const ctxKeys = ["ACCESSORIES","BODIES","FACES","HAIRS","ITEMS","MAX_EVENTS","NOTIFY","OUTFITS","SCAR_COLOURS","SCAR_KEYS","SHIRTS","SIZES","SKINS","STYLES","USES","addTodoRef","boardMinutes","broadcastHouse","cleanText","connectorAdd","connectorDrop","connectorSyncNow","db","hideEvent","dropTodoRef","ensureHome","friendList","goHome","has","inbox","leaveHouse","m","newId","nextOccurrence","okPushSub","p","pick","positions","push","refresh","remember","save","send","settleTodos","sockets","store","todoFor","todoView","usernameProblem","wantsNotify"];
+export const ctxKeys = ["ACCESSORIES","BODIES","FACES","HAIRS","ITEMS","MAX_EVENTS","NOTIFY","OUTFITS","SCAR_COLOURS","SCAR_KEYS","SHIRTS","SIZES","SKINS","STYLES","USES","addTodoRef","boardMinutes","broadcastHouse","cleanText","connectorAdd","connectorDrop","connectorSyncNow","db","hideEvent","dropTodoRef","ensureHome","friendList","goHome","has","inbox","leaveHouse","m","newId","nextOccurrence","okPushSub","p","pick","positions","push","refresh","remember","save","send","settleTodos","sockets","store","todoFor","todoView","usernameProblem","wakeNaps","wantsNotify"];
 
 export const social = {
   async look(ctx) {
@@ -54,7 +54,7 @@ export const social = {
   },
 
   async join(ctx) {
-    const { m, db, send, sockets, p, leaveHouse, settleTodos, remember, positions } = ctx;
+    const { m, db, send, sockets, p, leaveHouse, settleTodos, remember, positions, wakeNaps } = ctx;
     {
           const code = String(m.code ?? '').toUpperCase();
           if (!db.houses[code]) return send(sockets.get(p.id), { t: 'error', text: 'No house with that code.' });
@@ -66,6 +66,8 @@ export const social = {
           settleTodos(db.houses[code]);
           remember(p, code);
           positions.delete(p.id);
+          wakeNaps(db, p); // a pet asleep on a bed in the house we just left comes with us
+
           return true;
         }
   },

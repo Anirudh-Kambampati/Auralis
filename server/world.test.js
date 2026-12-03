@@ -4,7 +4,7 @@
 // on whatever piece inherited the index, and clicking a bed must give each pet its own piece.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { world } from './world.js';
+import { wakeNaps, world } from './world.js';
 import { ITEMS, canPlace, placeSwaps } from '../shared/game.js';
 
 const has = (table, key) => typeof key === 'string' && Object.hasOwn(table, key);
@@ -128,6 +128,73 @@ test('a pet can be sent to sleep on a housemate’s bed', async () => {
   assert.equal(ok, true);
   assert.deepEqual(p.pets[0].sofa, { owner: 'guest', r: 0, index: 0, pats: 0 }, 'my pet answers before the guest’s');
   assert.equal(guest.pets[0].sofa, undefined);
+});
+
+test('hiding an extra room keeps it where it is and wakes a nap in it', async () => {
+  const p = me([room([]), room([{ item: 'petBed', x: 0, y: 0 }])], [pet({ owner: 'me', r: 1, index: 0, pats: 0 }), pet({ owner: 'me', r: 0, index: 0, pats: 0 })]);
+  // A guest's pet asleep in the room being folded away gets up too.
+  const guest = { id: 'guest', house: 'H', pets: [pet({ owner: 'me', r: 1, index: 0, pats: 0 })] };
+
+  await world.hide_room({ db: dbOf(p, { guest }), p, m: { r: 1, hidden: true } });
+
+  assert.equal(p.rooms[1].hidden, true);
+  assert.equal(p.rooms[1].furniture.length, 1, 'the room keeps its furniture');
+  assert.equal(p.pets[0].sofa, undefined);
+  assert.equal(guest.pets[0].sofa, undefined);
+  assert.deepEqual(p.pets[1].sofa, { owner: 'me', r: 0, index: 0, pats: 0 }, 'a nap in another room is left alone');
+
+  await world.hide_room({ db: dbOf(p, { guest }), p, m: { r: 1, hidden: false } });
+  assert.equal('hidden' in p.rooms[1], false, 'showing it again leaves no flag behind');
+});
+
+test('a nap ends when its bed is no longer in the pet’s house', () => {
+  // My pet asleep on a guest's bed, and one asleep on my own: only the guest's is out of reach once they move out.
+  const p = me([room([])], [pet({ owner: 'guest', r: 0, index: 0, pats: 0 }), pet({ owner: 'me', r: 0, index: 0, pats: 0 })]);
+  const guest = { id: 'guest', house: 'H', rooms: [room([])], pets: [] };
+  const db = dbOf(p, { guest });
+
+  wakeNaps(db, p);
+  assert.ok(p.pets[0].sofa, 'a bed in the house still holds a nap');
+
+  guest.house = 'OTHER'; // the guest moved out of my house
+  p.pets[0].sofa = { owner: 'guest', r: 0, index: 0, pats: 0 };
+  wakeNaps(db, p);
+  assert.equal(p.pets[0].sofa, undefined, 'the bed is in another house now');
+  assert.deepEqual(p.pets[1].sofa, { owner: 'me', r: 0, index: 0, pats: 0 }, 'its own bed is still here');
+});
+
+test('a nap on a room that is gone ends', () => {
+  const p = me([room([])], [pet({ owner: 'me', r: 3, index: 0, pats: 0 })]);
+
+  wakeNaps(dbOf(p), p);
+
+  assert.equal(p.pets[0].sofa, undefined);
+});
+
+test('at least one room stays on show', async () => {
+  const p = me([room([]), room([])]);
+
+  await world.hide_room({ db: dbOf(p), p, m: { r: 0, hidden: true } });
+  assert.equal(p.rooms[0].hidden, true, 'the first room may be hidden while another one is on show');
+
+  await world.hide_room({ db: dbOf(p), p, m: { r: 1, hidden: true } });
+  assert.equal(p.rooms[1].hidden, undefined, 'the last visible room cannot be hidden');
+
+  await world.hide_room({ db: dbOf(p), p, m: { r: 0, hidden: false } });
+  assert.equal('hidden' in p.rooms[0], false);
+});
+
+test('the last room on show cannot be sold while another is folded away', async () => {
+  const p = me([room([]), room([{ item: 'desk', x: 0, y: 0 }])]);
+  p.rooms[0].hidden = true;
+  const db = dbOf(p);
+
+  await world.sell_room({ db, p, m: { r: 1 }, ROOM_COST: [0, 100, 150] });
+  assert.equal(p.rooms.length, 2, 'the house would have no room left to stand in');
+
+  await world.hide_room({ db, p, m: { r: 0, hidden: false } });
+  await world.sell_room({ db, p, m: { r: 1 }, ROOM_COST: [0, 100, 150] });
+  assert.equal(p.rooms.length, 1, 'with both on show the sale goes through');
 });
 
 test('a piece that already has a sleeper is not given a second one', async () => {

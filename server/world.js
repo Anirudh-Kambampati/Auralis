@@ -29,6 +29,21 @@ function renaps(db, p, owner, r, at) {
 // Where a piece's slot ends up once some slots are gone: null when the piece itself is one of them.
 const slotAfter = (index, gone) => (gone.includes(index) ? null : index - gone.filter((i) => i < index).length);
 
+// A nap names a piece by its owner and room. Once that owner is no longer a housemate (or the room is gone) the pet
+// could never get there, so it gets up rather than waiting for a bed in a house it cannot visit. A pet asleep on a
+// guest's bed when either of them moves used to keep the nap, and every screen then drew it stranded at the old
+// house's grid coordinates.
+export function wakeNaps(db, q) {
+  const h = db.houses[q.house];
+  if (!h) return;
+  for (const pet of q.pets ?? []) {
+    const s = pet.sofa;
+    if (!s) continue;
+    const owner = db.players[s.owner ?? q.id];
+    if (!owner || owner.house !== q.house || !owner.rooms?.[s.r]) pet.sofa = undefined;
+  }
+}
+
 export const world = {
   // Rearranging the house: any member may reorder the rooms, for everyone. Only keys of rooms that exist are kept.
   async arrange(ctx) {
@@ -546,6 +561,9 @@ export const world = {
     { // an extra room only (the first is where you live), full price back, and everything out of it goes to storage
           const r = m.r;
           if (!Number.isInteger(r) || r < 1 || r >= p.rooms.length) return;
+          // A hidden room may go, but the last room on show may not be sold while another one is folded away:
+          // the house would be left with nowhere for its owner to stand.
+          if (!p.rooms[r].hidden && p.rooms.filter((x) => !x.hidden).length <= 1) return;
           const [room] = p.rooms.splice(r, 1);
           for (const f of room.furniture) p.inventory[styledItem(f.item, f.s)] = (p.inventory[styledItem(f.item, f.s)] ?? 0) + 1;
           p.coins += ROOM_COST[r] ?? 0;
@@ -556,6 +574,28 @@ export const world = {
             if (!s || (s.owner ?? id) !== p.id) continue;
             if (s.r === r) pet.sofa = undefined;
             else if (s.r > r) s.r--;
+          }
+          return true;
+        }
+  },
+
+  // Hiding a room folds it out of the house: every screen draws the house without it. The room keeps its
+  // furniture and its index, so showing it again puts it back where it was — this is never a sale. At least one
+  // room stays on show, though: a player with every room hidden has nowhere to live or stand.
+  async hide_room(ctx) {
+    const { db, m, p } = ctx;
+    {
+          const r = m.r;
+          if (!Number.isInteger(r) || r < 0 || r >= (p.rooms?.length ?? 0)) return;
+          const room = p.rooms[r];
+          if (m.hidden && !room.hidden && p.rooms.filter((x) => !x.hidden).length <= 1) return;
+          if (m.hidden) room.hidden = true;
+          else delete room.hidden;
+          // Nothing in a hidden room is in the house any more, so a pet napping there gets up — anyone's pet,
+          // since a guest's may be asleep on my bed.
+          if (room.hidden) for (const id of db.houses[p.house].members) for (const pet of db.players[id]?.pets ?? []) {
+            const s = pet.sofa;
+            if (s && (s.owner ?? id) === p.id && s.r === r) pet.sofa = undefined;
           }
           return true;
         }
