@@ -3633,6 +3633,9 @@ DRAW.karaoke = lookDraw('karaoke'); OVERHANG.karaoke = 12;
 DRAW.rockingHorse = lookDraw('rockingHorse'); OVERHANG.rockingHorse = 10;
 DRAW.climbingWall = lookDraw('climbingWall'); OVERHANG.climbingWall = 24;
 DRAW.projectorScreen = lookDraw('projectorScreen'); OVERHANG.projectorScreen = 25;
+// And the resistance tubes: one finished standing picture each, so it serves as both the front of the piece and its
+// shop icon. They have no side or back art because they never turn (a band, a rack of bands: the same from any side).
+for (const k of ['resistanceBands', 'tubeLight', 'tubeMedium', 'tubeHeavy', 'tubeXHeavy', 'tubeSet']) DRAW[k] = lookDraw(k);
 OVERHANG.bunkBed = 20; ALT.bunkBed = [lookDraw('bunkBed|1')]; // the white metal bunk bed OVERHANG.daybed = 10; OVERHANG.cloudBed = 11;
 
 // s = which style of the item (see ITEMS[item].looks); 0 is the original.
